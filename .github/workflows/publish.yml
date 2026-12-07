@@ -1,0 +1,44 @@
+name: Vision Build & Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vision-release
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate Vision
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Check Rust compilation
+        run: cargo check --locked
+
+      - name: Run Rust tests
+        run: cargo test --locked
+
+      - name: Run JavaScript tests
+        run: node --test tests/*.test.js
+
+      - name: Build Docker image
+        run: docker build --tag vision:validation .
+
+      - name: Validate Docker image
+        run: docker image inspect vision:validation
