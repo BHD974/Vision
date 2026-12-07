@@ -10,5 +10,5 @@ test('Public release documentation and Compose match Vision',()=>{
  assert.match(read('README.md'),/Version-1\.4\.0/);
  assert.match(read('compose.yaml'),/ghcr\.io\/bhd974\/vision:latest/);
  assert.match(read('CHANGELOG.md'),/1\.4\.0/);
- assert.equal(fs.existsSync('.github/workflows'),false);
+ assert.equal(fs.existsSync('.github/workflows/publish.yml'),true);
 });
