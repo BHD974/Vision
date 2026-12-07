@@ -135,12 +135,12 @@ async fn exercise_series_type(
 
 #[tokio::test]
 async fn sonarr_anime_import_emits_anime_notification_only() {
-    exercise_series_type(7, 7, "anime", Some("Vision · Nouvel épisode anime"), false).await;
+    exercise_series_type(7, 7, "anime", Some("Vision · New anime episode"), false).await;
 }
 
 #[tokio::test]
 async fn sonarr_standard_import_emits_standard_notification_only() {
-    exercise_series_type(7, 7, "standard", Some("Vision · Nouvel épisode"), false).await;
+    exercise_series_type(7, 7, "standard", Some("Vision · New episode"), false).await;
 }
 
 #[tokio::test]
@@ -155,10 +155,10 @@ async fn sonarr_mismatched_series_identifier_is_silent() {
 
 #[tokio::test]
 async fn sonarr_daily_import_emits_standard_notification() {
-    exercise_series_type(7, 7, "daily", Some("Vision · Nouvel épisode"), false).await;
+    exercise_series_type(7, 7, "daily", Some("Vision · New episode"), false).await;
 }
 
 #[tokio::test]
 async fn sonarr_recovers_after_temporary_series_lookup_failure() {
-    exercise_series_type(7, 7, "anime", Some("Vision · Nouvel épisode anime"), true).await;
+    exercise_series_type(7, 7, "anime", Some("Vision · New anime episode"), true).await;
 }
