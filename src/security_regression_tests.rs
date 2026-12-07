@@ -130,7 +130,7 @@ fn rejects_public_and_special_network_addresses() {
     ] {
         assert!(!allowed_ip(addr.parse().unwrap()), "accepted {addr}");
     }
-    assert!(allowed_ip("192.168.1.27".parse().unwrap()));
+    assert!(allowed_ip("10.123.45.67".parse().unwrap()));
     assert!(allowed_ip("172.18.0.5".parse().unwrap()));
 }
 #[test]
@@ -149,12 +149,12 @@ fn secure_cookie_requires_same_origin_https() {
 #[test]
 fn origin_checks_reject_cross_site_requests() {
     let mut headers = HeaderMap::new();
-    headers.insert(header::HOST, "192.168.1.27:18765".parse().unwrap());
-    headers.insert(header::ORIGIN, "http://192.168.1.27:18765".parse().unwrap());
+    headers.insert(header::HOST, "10.123.45.67:18765".parse().unwrap());
+    headers.insert(header::ORIGIN, "http://10.123.45.67:18765".parse().unwrap());
     assert!(origin_ok(&headers));
     headers.insert(header::ORIGIN, "http://evil.example:18765".parse().unwrap());
     assert!(!origin_ok(&headers));
-    headers.insert(header::ORIGIN, "http://192.168.1.27:18766".parse().unwrap());
+    headers.insert(header::ORIGIN, "http://10.123.45.67:18766".parse().unwrap());
     assert!(!origin_ok(&headers));
     headers.remove(header::ORIGIN);
     assert!(!origin_ok(&headers));
