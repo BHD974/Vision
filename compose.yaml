@@ -1,10 +1,10 @@
 services:
-  arr-manager:
-    build: .
-    image: arr-manager:local
+  vision:
+    image: ghcr.io/bhd974/vision:latest
+    container_name: vision
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8080:8080"
+      - "8080:8080"
     environment:
       ARR_MANAGER_ACCESS_TOKEN: ${ARR_MANAGER_ACCESS_TOKEN}
     volumes:
