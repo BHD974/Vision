@@ -149,12 +149,12 @@ fn secure_cookie_requires_same_origin_https() {
 #[test]
 fn origin_checks_reject_cross_site_requests() {
     let mut headers = HeaderMap::new();
-    headers.insert(header::HOST, "10.123.45.67:18765".parse().unwrap());
-    headers.insert(header::ORIGIN, "http://10.123.45.67:18765".parse().unwrap());
+    headers.insert(header::HOST, "10.123.45.67:8080".parse().unwrap());
+    headers.insert(header::ORIGIN, "http://10.123.45.67:8080".parse().unwrap());
     assert!(origin_ok(&headers));
-    headers.insert(header::ORIGIN, "http://evil.example:18765".parse().unwrap());
+    headers.insert(header::ORIGIN, "http://evil.example:8080".parse().unwrap());
     assert!(!origin_ok(&headers));
-    headers.insert(header::ORIGIN, "http://10.123.45.67:18766".parse().unwrap());
+    headers.insert(header::ORIGIN, "http://10.123.45.67:8081".parse().unwrap());
     assert!(!origin_ok(&headers));
     headers.remove(header::ORIGIN);
     assert!(!origin_ok(&headers));
