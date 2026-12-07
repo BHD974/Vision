@@ -1,5 +1,7 @@
 # Vision 1.0.0
 
+https://github.com/BHD974/Vision/blob/main/src/logo.png
+
 Vision is a self-hosted media management dashboard built with Rust, Axum and native JavaScript. It brings connected media services together in a single web interface.
 
 ## Features
