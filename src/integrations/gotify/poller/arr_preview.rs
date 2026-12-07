@@ -31,6 +31,7 @@ async fn preview(c: &Shared, source: Source, kind: &str) -> Result<Json<Value>, 
     let client = ArrClient::new(&settings, c.network_policy)
         .await
         .map_err(|_| error(StatusCode::BAD_GATEWAY, "Source ARR inaccessible"))?;
+    let language = crate::i18n::notification_language(c).await;
     let mut series_types = BTreeMap::new();
     for page in 1..=MAX_PREVIEW_PAGES {
         let mut records = arr_history::fetch_page(&client, source, page)
@@ -78,12 +79,13 @@ async fn preview(c: &Shared, source: Source, kind: &str) -> Result<Json<Value>, 
                     &event,
                     event.source_title.as_deref().unwrap_or("Média importé"),
                     preferences.include_artwork,
+                    &language,
                 )
                 .await,
                 kind: category.to_owned(),
                 added_at: event.id,
             };
-            let (title, body) = arr_dispatch::message(&[item]);
+            let (title, body) = arr_dispatch::localized_message(&[item], &language);
             post_message(c, &format!("{title} · Test"), &body, preferences.priority).await?;
             return Ok(Json(json!({"sent":true,"kind":kind})));
         }

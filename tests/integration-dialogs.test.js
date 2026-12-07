@@ -18,10 +18,8 @@ test('integration dialogs preserve source control nodes and safe text handling',
 });
 
 test('integration editor labels and escape controls remain accessible',()=>{
- assert.match(script,/edit\.setAttribute\('aria-label','Configurer : '\+headingText\)/);
  assert.match(script,/edit\.setAttribute\('aria-controls',dialog\.id\)/);
  assert.match(script,/edit\.setAttribute\('aria-haspopup','dialog'\)/);
- assert.match(script,/close\.setAttribute\('aria-label','Fermer : '\+headingText\)/);
  assert.match(script,/close\.addEventListener\('click',\(\)=>dialog\.close\(\)\)/);
  assert.match(script,/dialog\.addEventListener\('click',event=>\{/);
  assert.match(script,/if\(other!==dialog&&other\.open\)\{\s*other\.dataset\.skipFocusReturn='true';\s*other\.close\(\)/);
@@ -41,7 +39,7 @@ test('original integration fields remain available exactly once in HTML',()=>{
 
 
 test('integration trigger remains outside closed details and opens the live dialog',async()=>{
- const {mountIntegrationDialogs}=await import('data:text/javascript,'+encodeURIComponent(script));
+ const {mountIntegrationDialogs}=await import('../src/web/js/integration-dialogs.js');
  const created=[];
  function element(tag){
   const node={tag,className:'',dataset:{},children:[],handlers:{},attrs:{},open:false,
@@ -65,7 +63,7 @@ test('integration trigger remains outside closed details and opens the live dial
  panel.querySelector=selector=>selector==='summary'?summary:content;
  const root={querySelectorAll:()=>[panel.replacement||panel]};
  const originalDocument=global.document;
- global.document={createElement:element};
+ global.document=Object.assign(new EventTarget(),{createElement:element});
  try{
   const closeAll=mountIntegrationDialogs(root);
   const card=panel.replacement;
@@ -83,6 +81,17 @@ test('integration trigger remains outside closed details and opens the live dial
   edit.isConnected=true;
   edit.handlers.click();
   assert.equal(dialog.open,true);
+  const {createI18n,activateI18n}=await import('../src/web/js/i18n.js');
+  const engine=createI18n({en:{'common.configure':'Configure','common.close':'Close'}},'en');
+  try{
+   activateI18n(engine);
+   document.dispatchEvent(new Event('vision:language'));
+   assert.equal(edit.textContent,'Configure');
+   assert.equal(edit.attrs['aria-label'],'Configure · Connexion Radarr');
+   assert.equal(dialog.children[2].attrs['aria-label'],'Close · Connexion Radarr');
+   assert.equal(dialog.children[1],content);
+   assert.equal(dialog.open,true);
+  }finally{activateI18n(null);}
   dialog.children[2].handlers.click();
   assert.equal(dialog.open,false);
   assert.equal(edit.focusCount,1,'closing with the button restores the trigger focus');
@@ -106,7 +115,7 @@ test('integration trigger remains outside closed details and opens the live dial
 
 
 test('integration modal close does not force focus onto hidden or disconnected triggers',async()=>{
- const {mountIntegrationDialogs}=await import('data:text/javascript,'+encodeURIComponent(script));
+ const {mountIntegrationDialogs}=await import('../src/web/js/integration-dialogs.js');
  const created=[];
  function createElement(tag){
   const node={tag,dataset:{},children:[],handlers:{},className:'',open:false,isConnected:true,
@@ -119,7 +128,7 @@ test('integration modal close does not force focus onto hidden or disconnected t
   created.push(node);return node;
  }
  const source=global.document;
- global.document={createElement};
+ global.document=Object.assign(new EventTarget(),{createElement});
  try{
   const original=createElement('details');original.className='integration-disclosure';
   const summary=createElement('summary');summary.querySelector=()=>({textContent:'Plex',id:'plex-settings'});

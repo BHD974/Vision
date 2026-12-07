@@ -1,3 +1,4 @@
+import {translate as tr,currentLocale} from './i18n.js';
 import { apiFetch } from '../api.js';
 
 import { historyRow, renderHistory, libraryRow, setRefreshLoading, monitoringSession, monitoringHistory } from './dom.js';
@@ -15,7 +16,7 @@ export function createQuven(isAuthenticated) {
  async function read(path, options = {}) {
   const response = await apiFetch(path, { credentials: 'same-origin', cache: 'no-store', ...options });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || 'Quven indisponible');
+  if (!response.ok) throw Error(data.error || tr('quven.review.unavailable',"Quven indisponible"));
   return data;
  }
  function addRow(target, title, detail, posterUrl = null) {
@@ -29,7 +30,7 @@ export function createQuven(isAuthenticated) {
   ++settingsRequest; ++mcpRequest;
   document.getElementById('quven-mcp-key').value = '';
   document.getElementById('quven-mcp-url').value = '';
-  document.getElementById('quven-mcp-feedback').textContent = 'MCP désactivé.';
+  document.getElementById('quven-mcp-feedback').textContent = tr('security.ui.34',"MCP désactivé.");
   for (const id of ['quven-mcp-test','quven-mcp-save','quven-mcp-disable']) document.getElementById(id).disabled = false;
   for (const id of ['quven-test', 'quven-save']) document.getElementById(id).disabled = false;
   ++overviewRequest;
@@ -55,23 +56,21 @@ export function createQuven(isAuthenticated) {
   if (button.disabled) return;
   const request = ++overviewRequest;
   setRefreshLoading(button,true);
-  text('quven-server-status', 'Chargement Quven…');
+  text('quven-server-status', tr('quven.display.loadingQuven',"Chargement Quven…"));
   try {
    const [server, statistics, libraries] = await Promise.all([
     read('/api/quven/server'), read('/api/quven/statistics'),
     read('/api/quven/libraries')
    ]);
    if (!isAuthenticated() || request !== overviewRequest) return;
-   const format = n => Number(n).toLocaleString('fr-FR');
+   const format = n => Number(n).toLocaleString(currentLocale());
    const librariesList = document.getElementById('quven-overview-libraries');
    librariesList.replaceChildren();
    text('quven-server-status', (server.name || 'Quven') + ' · v' + (server.version || '?') +
-    ' · ' + format(statistics.movieCount) + ' films · ' + format(statistics.showCount) +
-    ' séries · ' + format(statistics.episodeCount) + ' épisodes · ' +
-    (Number(statistics.totalStorageBytes) / 1e12).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' To');
+    ' · ' + tr('quven.display.libraryTotals',"{movies} films · {shows} séries · {episodes} épisodes · {storage} To",{movies:format(statistics.movieCount),shows:format(statistics.showCount),episodes:format(statistics.episodeCount),storage:(Number(statistics.totalStorageBytes)/1e12).toLocaleString(currentLocale(),{maximumFractionDigits:2})}));
    for (const library of Array.isArray(libraries.items) ? libraries.items : []) {
     librariesList.append(libraryRow(library.name || 'Bibliothèque',
-     format(library.fileCount) + ' fichiers', library.kind));
+     tr('quven.display.fileCount',"{count} fichiers",{count:format(library.fileCount)}), library.kind));
    }
   } catch (error) {
    if (isAuthenticated() && request === overviewRequest) text('quven-server-status', error.message);
@@ -124,7 +123,7 @@ export function createQuven(isAuthenticated) {
    historyExpanded = false;
    historyRows = items.map(item => {
     const ended = new Date(item.endedUtc);
-    const date = Number.isFinite(ended.getTime()) ? ended.toLocaleString('fr-FR') : 'Date inconnue';
+    const date = Number.isFinite(ended.getTime()) ? ended.toLocaleString(currentLocale()) : 'Date inconnue';
     const view=monitoringHistory('quven',item);
     const mode=({direct_play:'Direct Play',direct_stream:'Direct Stream',transcode:'Transcodage'})[view.mode];
     const details=[date,view.completion,mode,view.user,view.player,
@@ -136,7 +135,7 @@ export function createQuven(isAuthenticated) {
    historyNext = offset + items.length < Number(page.totalCount) && items.length === HISTORY_PAGE_SIZE;
    document.getElementById('quven-history-prev').disabled = offset === 0;
    document.getElementById('quven-history-next').disabled = !historyNext;
-   text('quven-history-status', items.length + ' lecture(s) · ' + Number(page.totalCount).toLocaleString('fr-FR') + ' au total');
+   text('quven-history-status', tr('quven.display.historyCount',"{count} lecture(s) · {total} au total",{count:items.length,total:Number(page.totalCount).toLocaleString(currentLocale())}));
   } catch (error) {
    if (request === historyRequest && isAuthenticated()) text('quven-history-status', error.message);
   }
@@ -150,10 +149,10 @@ export function createQuven(isAuthenticated) {
    if (!isAuthenticated() || ticket !== mcpRequest) return;
    document.getElementById('quven-mcp-url').value = data.url || '';
    text('quven-mcp-feedback', data.migrationRequired ?
-    'Ancienne configuration MCP désactivée : renseigne l’adresse et une clé qva_.' :
-    !data.configured ? 'MCP désactivé. Clé non enregistrée.' :
+    tr('quven.display.legacyMcpConfigurationDisabledEnterTheAddressAndAQvaKey',"Ancienne configuration MCP désactivée : renseigne l’adresse et une clé qva_.") :
+    !data.configured ? tr('quven.display.mcpDisabledKeyNotSaved',"MCP désactivé. Clé non enregistrée.") :
     data.enabled ? 'MCP activé · outils : '+(data.tools||[]).join(', ')+' · aucune exécution.' :
-    'MCP désactivé · clé conservée chiffrée.');
+    tr('quven.display.mcpDisabledEncryptedKeyRetained',"MCP désactivé · clé conservée chiffrée."));
   } catch {
    if (isAuthenticated() && ticket === mcpRequest) text('quven-mcp-feedback','Statut MCP indisponible.');
   }
@@ -168,16 +167,16 @@ export function createQuven(isAuthenticated) {
     const parsed=new URL(url);
     if(!['http:','https:'].includes(parsed.protocol)||parsed.pathname!=='/mcp'||
       parsed.username||parsed.password||parsed.search||parsed.hash)throw Error();
-   }catch {text('quven-mcp-feedback','Adresse MCP complète invalide (terminaison /mcp requise).');return;}
+   }catch {text('quven-mcp-feedback',tr('quven.display.invalidMcpAddressItMustEndInMcp',"Adresse MCP complète invalide (terminaison /mcp requise)."));return;}
   }
   if (mode!=='disable'&&!/^qva_[A-Za-z0-9_-]{8,252}$/.test(key)) {
-   text('quven-mcp-feedback','Clé assistant Quven qva_ invalide.');return;
+   text('quven-mcp-feedback',tr('quven.display.invalidQuvenQvaAssistantKey',"Clé assistant Quven qva_ invalide."));return;
   }
   const ticket = ++mcpRequest;
   const buttons = ['quven-mcp-test','quven-mcp-save','quven-mcp-disable'].map(id=>document.getElementById(id));
   buttons.forEach(button=>button.disabled=true);
   keyInput.value='';
-  text('quven-mcp-feedback',mode==='disable'?'Désactivation MCP…':'Découverte MCP en lecture seule…');
+  text('quven-mcp-feedback',mode==='disable'?tr('quven.display.disablingMcp',"Désactivation MCP…"):tr('quven.display.discoveringReadOnlyMcpTools',"Découverte MCP en lecture seule…"));
   try {
    const endpoint=mode==='disable'?'/api/settings/quven/mcp/disable':
     mode==='test'?'/api/settings/quven/mcp/test':'/api/settings/quven/mcp';
@@ -186,9 +185,9 @@ export function createQuven(isAuthenticated) {
      body:JSON.stringify({apiKey:key,url,enabled:true})})});
    if (!isAuthenticated() || ticket!==mcpRequest) return;
    text('quven-mcp-feedback',mode==='disable'?'MCP désactivé.':
-    (mode==='save'?'MCP enregistré et activé. ':'Authentification et découverte MCP confirmées. ')+
-    ((result.discovery?.tools||result.tools||[]).join(', ')||'Aucun outil de lecture disponible')+
-    ' · outils d’écriture exclus · exécution interdite.');
+    (mode==='save'?tr('quven.display.mcpSavedAndEnabled',"MCP enregistré et activé. "):tr('quven.display.mcpAuthenticationAndDiscoveryConfirmed',"Authentification et découverte MCP confirmées. "))+
+    ((result.discovery?.tools||result.tools||[]).join(', ')||tr('quven.display.noReadOnlyToolsAvailable',"Aucun outil de lecture disponible"))+
+    tr('quven.display.WriteToolsExcludedExecutionDisabled'," · outils d’écriture exclus · exécution interdite."));
   } catch(error) {
    if (isAuthenticated() && ticket===mcpRequest) text('quven-mcp-feedback',error.message);
   } finally {
@@ -203,7 +202,7 @@ export function createQuven(isAuthenticated) {
    const data = await read('/api/settings/quven');
    if (!settingsCurrent(request)) return;
    document.getElementById('quven-url').value = data.url || '';
-   text('quven-feedback', data.configured ? 'Quven configuré. Clé chiffrée côté serveur.' : 'Quven non configuré.');
+   text('quven-feedback', data.configured ? tr('quven.display.quvenConfiguredKeyEncryptedOnTheServer',"Quven configuré. Clé chiffrée côté serveur.") : 'Quven non configuré.');
   } catch { if (settingsCurrent(request)) text('quven-feedback', 'Statut Quven indisponible.'); }
   if(settingsCurrent(request))void loadMcpStatus();
  }
@@ -214,22 +213,22 @@ export function createQuven(isAuthenticated) {
   const keyInput = document.getElementById('quven-api');
   const url = urlInput.value.trim(), api_key = keyInput.value.trim();
   if (!isAuthenticated() || !url || !api_key) {
-   text('quven-feedback', 'Renseigne l’adresse et une clé d’intégration Quven.');
+   text('quven-feedback', tr('quven.display.enterTheQuvenAddressAndIntegrationKey',"Renseigne l’adresse et une clé d’intégration Quven."));
    return;
   }
   const buttons = [document.getElementById('quven-test'), document.getElementById('quven-save')];
   const request = ++settingsRequest;
   keyInput.value = '';
   buttons.forEach(button => { button.disabled = true; });
-  text('quven-feedback', 'Vérification de la connexion…');
+  text('quven-feedback', tr('quven.display.checkingConnection',"Vérification de la connexion…"));
   try {
    const data = await read(save ? '/api/settings/quven' : '/api/settings/quven/test', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, api_key })
    });
    if (!settingsCurrent(request)) return;
-   text('quven-feedback', save ? 'Quven enregistré et chiffré.' :
-    'Connexion réussie : ' + (data.name || 'Quven') + ' · ' + (data.version || 'version inconnue'));
+   text('quven-feedback', save ? tr('quven.display.quvenSettingsSavedAndEncrypted',"Quven enregistré et chiffré.") :
+    'Connexion réussie : ' + (data.name || 'Quven') + ' · ' + (data.version || tr('quven.display.unknownVersion',"version inconnue")));
    if (save) { loadQuvenOverview(); loadQuvenSessions(); loadQuvenHistory(); }
   } catch (error) {
    if (settingsCurrent(request)) text('quven-feedback', error.message);

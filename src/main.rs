@@ -3,10 +3,9 @@ mod models;
 #[path = "integrations/specials.rs"]
 mod specials;
 mod storage;
-use specials::*;
+use crate::{manual_grab::*, radarr_search::*, specials::*};
 #[path = "integrations/manual_grab.rs"]
 mod manual_grab;
-use manual_grab::*;
 #[path = "integrations/prowlarr_verification.rs"]
 mod prowlarr_verification;
 #[cfg(test)]
@@ -16,7 +15,6 @@ mod release_validation;
 use release_validation::*;
 #[path = "integrations/radarr_search.rs"]
 mod radarr_search;
-use radarr_search::*;
 #[path = "integrations/search.rs"]
 mod search;
 use search::*;
@@ -41,16 +39,17 @@ mod objectives;
 use objectives::*;
 mod account;
 use account::*;
-use security::session::*;
 mod http;
+mod i18n;
 use http::static_assets::*;
-mod security;
-use security::network::*;
 mod app;
+mod security;
 use app::build_router;
 mod dependencies;
 #[path = "integrations/gotify.rs"]
 mod gotify;
+#[path = "integrations/jellyfin.rs"]
+mod jellyfin;
 #[path = "integrations/plex.rs"]
 mod plex;
 #[path = "integrations/quven.rs"]

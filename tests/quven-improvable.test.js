@@ -37,6 +37,7 @@ test('Quven improvements route and UI are explicitly bundled and read only',()=>
 
 test('Quven filter changes invalidate in-flight results and do not display stale media',async()=>{
  const {createQuvenImprovable}=await import('../src/web/js/quven-improvable.js');
+ const {activateI18n,createI18n}=await import('../src/web/js/i18n.js');
  const savedDocument=globalThis.document,savedFetch=globalThis.fetch,savedOption=globalThis.Option;
  const nodes=new Map();
  class Element {
@@ -44,9 +45,14 @@ test('Quven filter changes invalidate in-flight results and do not display stale
   addEventListener(name,fn){this.handlers.set(name,fn);}
   replaceChildren(){}
   add(){}
+  querySelector(){return null;}
   trigger(name){return this.handlers.get(name)?.();}
  }
- globalThis.document={getElementById(id){if(!nodes.has(id))nodes.set(id,new Element(id));return nodes.get(id);}};
+ globalThis.document=new EventTarget();
+ document.getElementById=id=>{
+  if(!nodes.has(id))nodes.set(id,new Element(id));
+  return nodes.get(id);
+ };
  globalThis.Option=class {constructor(title,value){this.title=title;this.value=value;}};
  let finish;
  globalThis.fetch=()=>new Promise(resolve=>{finish=resolve;});
@@ -66,7 +72,12 @@ test('Quven filter changes invalidate in-flight results and do not display stale
   assert.equal(document.getElementById('quven-improvable-list').textContent,'');
   assert.equal(document.getElementById('quven-improvable-next').disabled,true);
   assert.match(document.getElementById('quven-improvable-status').textContent,/Critère modifié/);
+  const engine=createI18n({en:{'quven.review.selectionChanged':'Criterion changed.'}},'en');
+  activateI18n(engine);
+  document.dispatchEvent(new Event('vision:language'));
+  assert.equal(document.getElementById('quven-improvable-status').textContent,'Criterion changed.');
  }finally{
+  activateI18n(null);
   globalThis.document=savedDocument;
   globalThis.fetch=savedFetch;
   globalThis.Option=savedOption;

@@ -157,7 +157,7 @@ pub(crate) async fn safe_deezer_client() -> Result<reqwest::Client, ApiError> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12))
-        .user_agent(concat!("ArrManager/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Vision/", env!("CARGO_PKG_VERSION")))
         .resolve_to_addrs(HOST, &addresses)
         .build()
         .map_err(|_| {
@@ -200,7 +200,7 @@ pub(crate) async fn safe_musicbrainz_client() -> Result<reqwest::Client, ApiErro
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .user_agent(concat!(
-            "ArrManager/",
+            "Vision/",
             env!("CARGO_PKG_VERSION"),
             " (https://github.com/BHD974/Vision)"
         ))
@@ -251,7 +251,7 @@ mod musicbrainz_network_tests {
         for address in [
             "127.0.0.1",
             "10.0.0.1",
-            "192.168.1.1",
+            "10.123.45.1",
             "169.254.169.254",
             "100.100.100.200",
             "198.18.0.1",
@@ -263,7 +263,7 @@ mod musicbrainz_network_tests {
             "64:ff9b::a00:1",
             "2001:db8::1",
             "2002:a00:1::1",
-            "::192.168.1.1",
+            "::10.123.45.1",
         ] {
             assert!(!public_metadata_ip(address.parse().unwrap()), "{address}");
         }

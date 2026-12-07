@@ -1,10 +1,11 @@
+import {translate as tr,currentLocale} from './i18n.js';
 import {renderHistory,safePoster,seerrArtworkPath,tmdbArtwork} from './dom.js';
 import {validQuvenPage,quvenRows,crossQuvenEvidence,quvenPlaybackEvidence,extendQuvenHistory,quvenHistoryNext,consolidateCatalogue} from './quven-retention.js';
 const PAGE_SIZE=50, MAX_LIBRARIES_PER_PASS=12;
 const validId=value=>/^[1-9][0-9]*$/.test(String(value??''))?String(value):null;
 const text=value=>typeof value==='string'?value.slice(0,250):'';
 const sizeLabel=value=>Number.isSafeInteger(value)&&value>=0?
- (value/1e9).toLocaleString('fr-FR',{maximumFractionDigits:2})+' Go':'taille inconnue';
+ (value/1e9).toLocaleString(currentLocale(),{maximumFractionDigits:2})+' Go':tr("retention.unknownSize","taille inconnue");
 /** Interprets an explicit Plex counter without converting missing values to zero. */
 export function historyEvidence(entries,id,type){
  const matches=(Array.isArray(entries)?entries:[]).filter(e=>
@@ -92,7 +93,7 @@ export function filterAudit(items,{status='all',size=0,age=0,sort='size',inactiv
   (status==='all'||(status==='inactive'?inactiveEvidence(item,inactiveMonths):status==='partial'?item.progress==='partial':status==='abandoned'?item.progress==='partial'&&inactiveEvidence(item,inactiveMonths):status==='complete'?item.progress==='complete':status==='zero_declared'&&item.type==='show'?item.progress==='zero_declared'&&item.watchStatus!=='observed':item.watchStatus===status))&&
   (size===0||(item.size!==null&&item.size>=size*1e9))&&
   (age===0||(Number.isSafeInteger(item.addedAt)&&item.addedAt>0&&now-item.addedAt>=seconds)))
-  .sort((a,b)=>sort==='title'?a.title.localeCompare(b.title,'fr'):
+  .sort((a,b)=>sort==='title'?a.title.localeCompare(b.title,currentLocale()):
    sort==='added'?(a.addedAt??0)-(b.addedAt??0):
    sort==='viewed'?(a.lastViewed??Infinity)-(b.lastViewed??Infinity):
    (b.size??-1)-(a.size??-1));
@@ -122,7 +123,7 @@ export function createMediaRetention(isAuthenticated,read){
  }
  function drawChips(){
   chips.replaceChildren();
-  const options=[{source:'all',id:'all',title:'Toutes les bibliothèques'},...sources.filter(source=>
+  const options=[{source:'all',id:'all',title:tr("retention.allLibraries","Toutes les bibliothèques")},...sources.filter(source=>
    source.source==='plex'?source.type===type:source.type===type||source.type==='unknown')];
   if(library!=='all'&&!options.some(source=>key(source)===library))library='all';
   for(const source of options){
@@ -164,37 +165,37 @@ export function createMediaRetention(isAuthenticated,read){
   }
   heading.textContent=item.title;
   meta.textContent=item.sourceTitle+' · '+(item.origin==='quven'?'Quven':item.type==='show'?'Sonarr':'Radarr')+' : '+sizeLabel(item.size);
-  watch.textContent=item.origin==='quven'?(item.watchStatus==='observed'?'Lecture Quven observée':'Lecture Quven non établie'):
-   item.quvenObserved?'Lecture Quven observée':
-   item.watchStatus==='zero_declared'?'Compteur Plex : 0 · Quven inconnu':item.watchStatus==='observed'?'Lecture déclarée Plex':
+  watch.textContent=item.origin==='quven'?(item.watchStatus==='observed'?tr("retention.quvenObserved","Lecture Quven observée"):tr("retention.quvenUnconfirmed","Lecture Quven non établie")):
+   item.quvenObserved?tr("retention.quvenObserved","Lecture Quven observée"):
+   item.watchStatus==='zero_declared'?'Compteur Plex : 0 · Quven inconnu':item.watchStatus==='observed'?tr("retention.plexDeclared","Lecture déclarée Plex"):
    'Compteur Plex inconnu · Quven inconnu';
   body.append(heading,meta,watch);
   const global=document.createElement('small');
   global.textContent=globalWatchEvidence(item,history)==='observed'?
-   'Lecture établie sur '+(item.origin==='quven'||item.quvenObserved?'Quven':'Plex'):'Visionnage global inconnu (Plex + Quven)';
+   tr('media-retention.playbackSource',"Lecture établie sur {source}",{source:item.origin==='quven'||item.quvenObserved?'Quven':'Plex'}):tr('media-retention.display.overallViewingStatusUnknownPlexQuven',"Visionnage global inconnu (Plex + Quven)");
   body.append(global);
   const evidence=historyEvidence(history,item.id,item.type);
   const observed=document.createElement('small');
-  observed.textContent=item.origin==='quven'?'Historique Quven partiel : aucune absence de lecture prouvée':evidence.count?
-   evidence.count+' lecture(s) dans les pages Plex consultées'+
-    (evidence.last?' · dernière : '+new Date(evidence.last*1000).toLocaleDateString('fr-FR'):''):
-   historyAvailable?'Aucune lecture retrouvée dans les pages Plex consultées (historique partiel).':
+  observed.textContent=item.origin==='quven'?tr('media-retention.display.partialQuvenHistoryUnwatchedStatusUnconfirmed',"Historique Quven partiel : aucune absence de lecture prouvée"):evidence.count?
+   tr('media-retention.observedPlays',"{count} lecture(s) dans les pages Plex consultées",{count:evidence.count})+
+    (evidence.last?' · '+tr('retention.lastPlayDate',"Dernière lecture : {date}",{date:new Date(evidence.last*1000).toLocaleDateString(currentLocale())}):''):
+   historyAvailable?tr('media-retention.display.noPlaysFoundInThePlexPages',"Aucune lecture retrouvée dans les pages Plex consultées (historique partiel)."):
     'Historique Plex indisponible.';
   body.append(observed);
   if(item.type==='show'){
    const progress=document.createElement('small');
    progress.textContent=item.progress==='unknown'?'Progression Plex inconnue':
-    item.viewed+' / '+item.total+' épisodes déclarés vus (compte Plex connecté)';
+    tr('media-retention.watchedEpisodes',"{viewed} / {total} épisodes déclarés vus (compte Plex connecté)",{viewed:item.viewed,total:item.total});
    body.append(progress);
   }
   if(item.type==='show'&&item.origin!=='quven'){
    const button=document.createElement('button'),details=document.createElement('div');
-   button.type='button';button.textContent='Examiner les saisons';
+   button.type='button';button.textContent=tr('interface.feedback.inspectSeasons',"Examiner les saisons");
    details.className='doctor-audit-seasons';details.hidden=true;
    button.addEventListener('click',async()=>{
     details.hidden=!details.hidden;
     if(details.hidden||details.dataset.loaded)return;
-    const rev=generation;button.disabled=true;details.textContent='Lecture Plex…';
+    const rev=generation;button.disabled=true;details.textContent=tr('interface.feedback.readingPlex',"Lecture Plex…");
     try{
      const page=await read('/api/plex/metadata/'+item.id+'/children/0');
      if(!active(rev))return;
@@ -204,12 +205,12 @@ export function createMediaRetention(isAuthenticated,read){
       const line=document.createElement('div');line.className='doctor-audit-season';
       const label=document.createElement('span');
       label.textContent=(text(season.title)||'Saison')+' · '+(
-       plexWatchStatus(season.viewCount)==='zero_declared'?'compteur Plex à zéro':
-       'lecture Plex non établie par ce compteur');
+       plexWatchStatus(season.viewCount)==='zero_declared'?tr('media-retention.display.plexCounterAtZero',"compteur Plex à zéro"):
+       tr('media-retention.display.thisCounterDoesNotConfirmPlexPlayback',"lecture Plex non établie par ce compteur"));
       line.append(label);
       if(validId(season.id)){
        const episodes=document.createElement('button');episodes.type='button';
-       episodes.textContent='Épisodes';
+       episodes.textContent=tr("retention.episodes","Épisodes");
        episodes.addEventListener('click',async()=>{
         episodes.disabled=true;
         try{
@@ -219,19 +220,18 @@ export function createMediaRetention(isAuthenticated,read){
          const zero=result.items.filter(e=>plexWatchStatus(e.viewCount)==='zero_declared').length;
          const unknown=result.items.filter(e=>plexWatchStatus(e.viewCount)==='unknown').length;
          const note=document.createElement('small');
-         note.textContent=zero+' compteur(s) à zéro · '+unknown+' inconnus · '+
-          result.items.length+' épisodes sur cette page'+
-          (result.nextOffset!==null?' (page partielle)':'')+' · Quven non vérifié';
+         note.textContent=tr('retention.episodePageSummary',"Compteurs à zéro : {zero} · Inconnus : {unknown} · Épisodes sur cette page : {count}",{zero,unknown,count:result.items.length})
+          +(result.nextOffset!==null?' · '+tr('retention.partialEpisodePage',"Page partielle"):'')+' · '+tr('retention.quvenUnchecked',"Quven non vérifié");
          line.append(note);
-        }catch{if(active(rev)){const note=document.createElement('small');note.textContent='Épisodes indisponibles';line.append(note);}}
+        }catch{if(active(rev)){const note=document.createElement('small');note.textContent=tr("retention.episodesUnavailable","Épisodes indisponibles");line.append(note);}}
         finally{episodes.disabled=false;}
        });line.append(episodes);
       }
       details.append(line);
      }
-     if(page.nextOffset!==null)details.append(document.createTextNode('Détails limités à cette page de saisons.'));
+     if(page.nextOffset!==null)details.append(document.createTextNode(tr('media-retention.display.detailsCoverOnlyThisPageOfSeasons',"Détails limités à cette page de saisons.")));
      details.dataset.loaded='1';
-    }catch{if(active(rev))details.textContent='Saisons indisponibles.';}
+    }catch{if(active(rev))details.textContent=tr('interface.feedback.seasonsUnavailable',"Saisons indisponibles.");}
     finally{button.disabled=false;}
    });body.append(button,details);
   }
@@ -253,21 +253,22 @@ export function createMediaRetention(isAuthenticated,read){
   renderHistory(list,more,filtered,expanded,row);
   const zero=derived.filter(item=>item.watchStatus==='zero_declared').length;
   const unknown=derived.filter(item=>item.watchStatus==='unknown').length;
-  summary.textContent=derived.length+' '+(type==='show'?'série(s)':'film(s)')+
-   ' parcourus · '+zero+' compteurs à zéro · '+unknown+' inconnus'+
-   (complete()&&!incomplete?' · bibliothèque parcourue':' · couverture partielle');
+  summary.textContent=(type==='show'?tr('retention.seriesScanned',"Séries parcourues : {count}",{count:derived.length}):tr('retention.moviesScanned',"Films parcourus : {count}",{count:derived.length}))
+   +' · '+tr('retention.watchCounts',"Compteurs à zéro : {zero} · Inconnus : {unknown}",{zero,unknown})
+   +' · '+(complete()&&!incomplete?tr('retention.scanComplete',"Bibliothèque parcourue"):tr('retention.scanPartial',"Couverture partielle"));
   const storage=knownStorage(library==='all'?filtered.filter(item=>item.origin!=='quven'):filtered);
-  summary.textContent+=' · '+sizeLabel(storage.count?storage.bytes:null)+' documentés pour '+storage.count+' médias distincts (pas une estimation récupérable)'+(library==='all'?' · tailles Quven non additionnées':'');
+  summary.textContent+=' · '+tr('retention.documentedStorage',"{size} documentés pour {count} médias distincts (pas une estimation récupérable)",{size:sizeLabel(storage.count?storage.bytes:null),count:storage.count})
+   +(library==='all'?' · '+tr('retention.excludeQuvenSizes',"Tailles Quven non additionnées"):'');
   historyNext.disabled=historyBusy||((historyOffset===null||!historyAvailable)&&quvenHistoryNext(quvenHistory)===null);
-  historyNext.textContent='Étendre les historiques (Plex : '+history.length+' · Quven : '+(quvenHistory?.items.length??0)+')';
+  historyNext.textContent=tr('media-retention.extendHistory',"Étendre les historiques (Plex : {plex} · Quven : {quven})",{plex:history.length,quven:quvenHistory?.items.length??0});
   if(!filtered.length)list.textContent=selectedQuven()?
-   'Aucun média Quven dans les pages analysées ou correspondant aux filtres.':
-   items.length?'Aucun contenu correspondant aux filtres.':'Aucun média dans les pages analysées.';
-  status.textContent=selectedQuven()?'Inventaire Quven en lecture seule · couverture historique partielle : aucune absence de lecture ou économie certaine.':
-   'Observations Plex et historique Quven · aucune conclusion de non-visionnage global ou d’espace récupérable.';
+   tr('media-retention.display.noQuvenMediaOnTheAnalyzedPages',"Aucun média Quven dans les pages analysées ou correspondant aux filtres."):
+   items.length?tr("retention.noMatches","Aucun contenu correspondant aux filtres."):tr("retention.noMedia","Aucun média dans les pages analysées.");
+  status.textContent=selectedQuven()?tr('media-retention.display.readOnlyQuvenInventoryPartialHistoryCannotConfirm',"Inventaire Quven en lecture seule · couverture historique partielle : aucune absence de lecture ou économie certaine."):
+   tr('media-retention.display.plexObservationsAndQuvenHistoryOverallUnwatched',"Observations Plex et historique Quven · aucune conclusion de non-visionnage global ou d’espace récupérable.");
   el('doctor-audit-quven-summary').textContent=quvenHistory?
-   'Quven : '+quvenHistory.items.length+' lectures consultées sur '+(Number.isSafeInteger(quvenHistory.totalCount)?quvenHistory.totalCount:'un total inconnu')+
-   ' · rapprochement par identifiants de catalogue.':'Historique Quven indisponible.';
+   tr('retention.quvenHistoryCoverage',"Quven : lectures consultées : {count} / {total} · Rapprochement par identifiants de catalogue.",{count:quvenHistory.items.length,total:Number.isSafeInteger(quvenHistory.totalCount)?quvenHistory.totalCount:tr('retention.totalUnknown',"total inconnu")}):
+   tr('retention.quvenHistoryUnavailable',"Historique Quven indisponible.");
   next.disabled=busy||complete()||(plexSources().length+quvenSources().length===0);
  }
  async function scan(){
@@ -288,7 +289,7 @@ export function createMediaRetention(isAuthenticated,read){
      if(seen.has(id))continue;
      seen.add(id);
      const matched=type==='show'?matchSonarr(entry,sonarr):matchRadarr(entry,movies);
-     items.push({id,externalIds:entry.externalIds,title:text(entry.title)||'Média sans titre',type,
+     items.push({id,externalIds:entry.externalIds,title:text(entry.title)||tr("retention.untitled","Média sans titre"),type,
       sourceTitle:source.title,watchStatus:plexWatchStatus(entry.viewCount),
       progress:seriesProgress(entry.leafCount,entry.viewedLeafCount),
       total:entry.leafCount,viewed:entry.viewedLeafCount,
@@ -310,7 +311,7 @@ export function createMediaRetention(isAuthenticated,read){
     const k=key(source),page=offsets.get(k)??1;
     try{const data=await read('/api/quven/items/'+encodeURIComponent(source.id)+'/'+type+'/'+page);
      if(!active(rev))return;
-     if(!validQuvenPage(data,page,type))throw Error('Inventaire Quven incohérent');
+     if(!validQuvenPage(data,page,type))throw Error(tr('media-retention.display.inconsistentQuvenInventory',"Inventaire Quven incohérent"));
      for(const entry of quvenRows(data,type,source.title,quvenHistory)){const id='quven:'+entry.id;if(!seen.has(id)){seen.add(id);items.push(entry);}}
      offsets.set(k,page*100>=data.totalCount?null:page+1);
     }catch(error){if(active(rev)){incomplete=true;failure=error.message;}}
@@ -319,7 +320,7 @@ export function createMediaRetention(isAuthenticated,read){
  }
  async function load(){
   if(loaded||busy||!isAuthenticated()||location.hash!=='#doctor')return;
-  loaded=true;const rev=generation;status.textContent='Chargement des bibliothèques…';
+  loaded=true;const rev=generation;status.textContent=tr("retention.loadingLibraries","Chargement des bibliothèques…");
   const data=await Promise.allSettled([read('/api/plex/overview'),read('/api/quven/libraries'),
    read('/api/sonarr/series'),read('/api/plex/history/0'),read('/api/radarr/movies'),read('/api/quven/history/0')]);
   if(!active(rev))return;
@@ -350,7 +351,7 @@ export function createMediaRetention(isAuthenticated,read){
  function clear(){
   generation++;loaded=false;busy=false;type='show';library='all';sources=[];sonarr=[];quvenHistory=null;artworkCache.clear();history=[];historyAvailable=false;historyOffset=0;historyBusy=false;movies=[];resetRecords();
   chips.replaceChildren();list.replaceChildren();more.hidden=true;
-  status.textContent='Chargement à l’ouverture de Media Doctor.';summary.textContent='';el('doctor-audit-quven-summary').textContent='';
+  status.textContent=tr('doctor.loading',"Chargement à l’ouverture de Media Doctor.");summary.textContent='';el('doctor-audit-quven-summary').textContent='';
   next.disabled=true;el('doctor-audit-inactive-months').value='6';
   for(const [kind,button] of Object.entries(buttons)){
    button.setAttribute('aria-pressed',String(kind==='show'));
@@ -384,7 +385,7 @@ export function createMediaRetention(isAuthenticated,read){
    }
   }catch{failure=true;}
   try{for(let i=0;i<5&&active(rev)&&quvenHistoryNext(quvenHistory)!==null;i++){const offset=quvenHistoryNext(quvenHistory),page=await read('/api/quven/history/'+offset);if(!active(rev))return;quvenHistory=extendQuvenHistory(quvenHistory,page);}}catch{failure=true;}
-  finally{if(rev===generation){historyBusy=false;if(active(rev)){draw();if(failure)status.textContent='Historique partiel : chargement interrompu.';}}}
+  finally{if(rev===generation){historyBusy=false;if(active(rev)){draw();if(failure)status.textContent=tr('interface.feedback.partialHistory',"Historique partiel : chargement interrompu.");}}}
  });
  return {clear,load};
 }

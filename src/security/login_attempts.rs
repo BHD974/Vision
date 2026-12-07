@@ -131,8 +131,8 @@ mod tests {
 
     #[test]
     fn failures_are_per_ip_and_wait_grows_exponentially() {
-        let first: IpAddr = "192.168.1.10".parse().unwrap();
-        let second: IpAddr = "192.168.1.11".parse().unwrap();
+        let first: IpAddr = "10.123.45.68".parse().unwrap();
+        let second: IpAddr = "10.123.45.69".parse().unwrap();
         let mut attempts = LoginAttempts::default();
         attempts.fail(first, 100);
         assert!(!attempts.check(first, 100));
@@ -152,7 +152,7 @@ mod tests {
     fn hostile_forwarded_headers_cannot_spoof_untrusted_peer() {
         let peer: SocketAddr = "10.0.0.8:5182".parse().unwrap();
         let mut headers = HeaderMap::new();
-        headers.insert("x-forwarded-for", "192.168.1.99, 10.0.0.8".parse().unwrap());
+        headers.insert("x-forwarded-for", "10.123.45.71, 10.0.0.8".parse().unwrap());
         assert_eq!(requester_ip(peer, &headers, None), peer.ip());
         assert_eq!(
             requester_ip(peer, &headers, Some("10.0.0.9".parse().unwrap())),
@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn stale_entries_expire_without_blocking_another_ip() {
-        let ip: IpAddr = "192.168.1.10".parse().unwrap();
+        let ip: IpAddr = "10.123.45.68".parse().unwrap();
         let mut attempts = LoginAttempts::default();
         for _ in 0..12 {
             attempts.fail(ip, 100);

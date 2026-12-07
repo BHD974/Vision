@@ -69,7 +69,7 @@ mod network_policy_tests {
             .is_ok());
         for forbidden in [
             "http://localhost:12345",
-            "http://192.168.1.1",
+            "http://10.123.45.1",
             "http://127.0.0.1/path",
             "http://127.0.0.1/?query=1",
             "http://user@127.0.0.1",

@@ -36,7 +36,7 @@ Distinguish unavailable, forbidden, empty, stale and failed data. Never substitu
 4. History and safe diagnostics.
 5. Protected routes, native JS interface, hostile-input tests, Rust/JS/Docker CI and user acceptance on Free.
 
-Cache in AppState, never hold locks over network I/O. Poll only active views; bound requests and coalesce concurrent refreshes. No license bypass. Visual redesign deferred.
+Cache in AppState, never hold locks over network I/O. Poll only active views; bound requests and coalesce concurrent refreshes. No license bypass. Visual redesign deferred. Merge, publish and deployment require separate approval.
 
 ## Tdarr Free — consolidation 0.6.2
 
@@ -45,3 +45,5 @@ Validation utilisateur sur serveur Tdarr 3.10.00 Free : version, un node enregis
 Seules les métriques natives confirmées `totals.files`, `totals.transcodes`, `totals.healthChecks`, `totals.spaceSaved` et `live.staged` sont demandées à `stats/query`. Les métriques sur sept jours, taux de réussite, ratios, estimations, nombre de workers actifs et historiques ne sont plus interrogés. La route Vision de l'historique workers a été retirée.
 
 `stats/get-pies` retourne huit catégories observées sur le serveur Free, mais seules leurs quantités sont interprétées de manière sûre ; aucune répartition par codec ou par bibliothèque n'est inférée. Les 15 entrées de diagnostic BDD sont techniques et ne sont pas affichées en supervision. Aucun champ brut potentiellement sensible n'est transmis au navigateur.
+
+Le cache de statistiques est lié à la configuration et invalidé lors d'une modification. Les tests et la recette après consolidation restent nécessaires avant fusion ou publication. Les endpoints de bibliothèques, de files et de détails de nodes ne sont pas ajoutés sans schéma Free vérifié.

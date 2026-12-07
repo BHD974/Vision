@@ -12,6 +12,10 @@ pub(crate) struct RequestIntent {
     media_id: u64,
     is4k: bool,
     #[serde(default)]
+    server_id: Option<u64>,
+    #[serde(default)]
+    root_folder: Option<String>,
+    #[serde(default)]
     confirmation: Option<Confirmation>,
 }
 
@@ -50,6 +54,12 @@ fn complete_request_body(intent: &RequestIntent, account_id: u64) -> Value {
     });
     if intent.media_type == "tv" {
         body["seasons"] = json!("all");
+    }
+    if let Some(server_id) = intent.server_id {
+        body["serverId"] = json!(server_id);
+    }
+    if let Some(root_folder) = &intent.root_folder {
+        body["rootFolder"] = json!(root_folder);
     }
     body
 }
@@ -119,6 +129,14 @@ pub(crate) async fn create_request(
     verify_identity(&intent, &media)?;
     verify_availability_with_requests(&client, &intent, &media).await?;
 
+    destinations::verify(
+        &client,
+        &intent.media_type,
+        intent.is4k,
+        intent.server_id,
+        intent.root_folder.as_deref(),
+    )
+    .await?;
     let body = complete_request_body(&intent, account_id);
     let response = client
         .post("/api/v1/request")
@@ -211,6 +229,14 @@ pub(crate) async fn validate_intent(
         .filter(|id| *id > 0)
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Compte Seerr non identifié"))?;
     verify_confirmation(&intent, account_id)?;
+    destinations::verify(
+        &client,
+        &intent.media_type,
+        intent.is4k,
+        intent.server_id,
+        intent.root_folder.as_deref(),
+    )
+    .await?;
     let body = complete_request_body(&intent, account_id);
     Ok(Json(json!({
         "requestPreview": body,
@@ -233,6 +259,8 @@ pub(crate) fn diagnostic_guards() -> [bool; 3] {
         media_type: "tv".into(),
         media_id: 42,
         is4k: false,
+        server_id: None,
+        root_folder: None,
         confirmation: None,
     };
     let full = complete_request_body(&intent, 7)["seasons"] == "all";
@@ -255,115 +283,5 @@ pub(crate) fn diagnostic_guards() -> [bool; 3] {
 mod creation_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn creation_requires_explicit_confirmation() {
-        let mut intent = RequestIntent {
-            media_type: "tv".into(),
-            media_id: 42,
-            is4k: false,
-            confirmation: None,
-        };
-        assert!(require_confirmation(&intent).is_err());
-        intent.confirmation = Some(Confirmation {
-            account_id: 7,
-            accepted: false,
-        });
-        assert!(require_confirmation(&intent).is_err());
-        intent.confirmation = Some(Confirmation {
-            account_id: 7,
-            accepted: true,
-        });
-        assert!(require_confirmation(&intent).is_ok());
-    }
-
-    #[test]
-    fn preview_uses_only_complete_series_and_verified_account() {
-        let mut intent = RequestIntent {
-            media_type: "tv".into(),
-            media_id: 42,
-            is4k: false,
-            confirmation: None,
-        };
-        let body = complete_request_body(&intent, 7);
-        assert_eq!(body["seasons"], "all");
-        assert_eq!(body["userId"], 7);
-        intent.media_type = "movie".into();
-        assert!(complete_request_body(&intent, 7).get("seasons").is_none());
-    }
-
-    #[test]
-    fn rejects_mismatched_confirmation() {
-        let mut intent = RequestIntent {
-            media_type: "movie".into(),
-            media_id: 42,
-            is4k: false,
-            confirmation: Some(Confirmation {
-                account_id: 7,
-                accepted: true,
-            }),
-        };
-        assert!(verify_confirmation(&intent, 7).is_ok());
-        assert!(verify_confirmation(&intent, 8).is_err());
-        intent.confirmation = Some(Confirmation {
-            account_id: 7,
-            accepted: false,
-        });
-        assert!(verify_confirmation(&intent, 7).is_err());
-    }
-
-    #[test]
-    fn partial_series_is_blocked() {
-        let intent = RequestIntent {
-            media_type: "tv".into(),
-            media_id: 42,
-            is4k: false,
-            confirmation: None,
-        };
-        assert!(verify_availability(
-            &intent,
-            &json!({"mediaInfo": {"status": 4, "requests": []}})
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn availability_fails_closed() {
-        let intent = RequestIntent {
-            media_type: "movie".into(),
-            media_id: 42,
-            is4k: false,
-            confirmation: None,
-        };
-        assert!(verify_availability(&intent, &json!({})).is_err());
-        assert!(verify_availability(&intent, &json!({"mediaInfo": null})).is_ok());
-        assert!(verify_availability(
-            &intent,
-            &json!({"mediaInfo": {"status": 5, "requests": []}})
-        )
-        .is_err());
-        assert!(verify_availability(
-            &intent,
-            &json!({"mediaInfo": {"status": 1, "requests": [{"is4k": false}]}})
-        )
-        .is_err());
-        assert!(verify_availability(
-            &intent,
-            &json!({"mediaInfo": {"status": 1, "requests": [{"is4k": true}]}})
-        )
-        .is_ok());
-    }
-
-    #[test]
-    fn rejects_partial_request_parameters() {
-        let partial = json!({
-            "mediaType": "tv", "mediaId": 42, "is4k": false, "seasons": [1]
-        });
-        assert!(serde_json::from_value::<RequestIntent>(partial).is_err());
-        let full = json!({"mediaType": "tv", "mediaId": 42, "is4k": false});
-        let intent = serde_json::from_value::<RequestIntent>(full).unwrap();
-        assert!(validate(&intent).is_ok());
-    }
-}
+#[path = "intent_tests.rs"]
+mod tests;

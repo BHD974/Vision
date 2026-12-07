@@ -1,6 +1,8 @@
 #[path = "integrations/deezer.rs"]
 pub(crate) mod deezer;
 pub(super) use crate::domain::{notification_delivery, recent_media};
+pub(super) use crate::security::network::*;
+pub(super) use crate::security::session::*;
 pub(super) use crate::{integration_settings::*, models::*, security::crypto::*, service::Service};
 pub(super) use aes_gcm::{
     aead::{rand_core::RngCore, Aead, OsRng},

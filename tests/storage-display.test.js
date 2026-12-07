@@ -68,3 +68,23 @@ test('storage page explains competing Sonarr scans rather than showing a generic
  assert.match(js,/sonarrScanBusy/);
  assert.match(js,/Relance l’analyse après la fin du scan/);
 });
+
+test('storage localization changes display formatting without granting media actions',async()=>{
+ const {createI18n,activateI18n}=await import('../src/web/js/i18n.js');
+ const {storageSize,storageVisionRows}=await import('../src/web/js/storage.js');
+ const fr=require('../src/i18n/fr.json');
+ const en=require('../src/i18n/en.json');
+ const engine=createI18n({fr,en},'en');
+ activateI18n(engine);
+ try{
+  assert.equal(storageSize(0),'0 bytes');
+  assert.equal(storageSize(1000000000),'1 GB');
+  const items=storageVisionRows({largest:[{id:7,title:'Film',size:500,codec:'h265'}]},[],()=>null);
+  assert.equal(items[0].vision,'Objectives unavailable');
+  assert.equal(items[0].approved,false);
+  assert.equal(items[0].savings,null);
+  engine.setLanguage('fr');
+  assert.equal(storageSize(0),'0 octets');
+  assert.equal(storageSize(1000000000),'1 Go');
+ }finally{activateI18n(null);}
+});

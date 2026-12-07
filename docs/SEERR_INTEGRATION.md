@@ -9,13 +9,13 @@ Reuse the existing Service metadata, encrypted integration settings, ArrClient, 
 - Project only necessary response fields; never expose API keys, raw upstream bodies or private user data.
 - Identify media by type and TMDb ID, and requests by native request ID. Distinguish standard and 4K availability. TV requests must target the complete series only; no individual season selection or partial-series requests in Vision or Jarvis. Reject partial availability or existing requests conservatively rather than requesting a subset. Verify the upstream full-series request contract before enabling writes.
 - Unknown or incomplete availability blocks mutations. Re-read current upstream state before each mutation and serialize conflicting local actions. Never automatically retry a mutation after an ambiguous transport failure.
-- Confirm every mutation explicitly, including the possibility that Seerr auto-approves a newly submitted request and triggers downstream ARR searches/downloads under external configuration. No automatic actions by ArrManager.
+- Confirm every mutation explicitly, including the possibility that Seerr auto-approves a newly submitted request and triggers downstream ARR searches/downloads under external configuration. No automatic actions by Vision.
 - Verify the authenticated Seerr account and supported request attribution contract before enabling creation. Never accept an arbitrary requester identity from the browser or silently attribute a request to another account.
 - Smart Refresh performs reads only; clear stale data on logout or configuration changes.
 - Preserve Cosmic Dark assets, cache revalidation and existing routes.
 
 ## Acceptance
-Test authentication, origin protection, SSRF, invalid identifiers, missing fields, duplicate requests, stale confirmations, upstream errors and concurrent submissions with mock services. Verify frontend navigation, safe poster rendering and session invalidation. Real server compatibility and permissions require a separate recipe.
+Test authentication, origin protection, SSRF, invalid identifiers, missing fields, duplicate requests, stale confirmations, upstream errors and concurrent submissions with mock services. Verify frontend navigation, safe poster rendering and session invalidation. Real server compatibility and permissions require a separate recipe. No merge or publication without explicit approval and green CI on the exact SHA.
 
 Official API reference: https://docs.seerr.dev/api/seerr-api/
 

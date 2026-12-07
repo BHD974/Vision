@@ -6,7 +6,7 @@ use super::{
 use axum::{extract::Query, Extension};
 
 const PROTOCOL: &str = "2025-03-26";
-const TOOLS: [(&str, &str, &str); 6] = [
+const TOOLS: [(&str, &str, &str); 7] = [
     ("vision_status", "status", "Version et état de Vision"),
     (
         "vision_integrations",
@@ -15,6 +15,11 @@ const TOOLS: [(&str, &str, &str); 6] = [
     ),
     ("vision_libraries", "libraries", "Résumé des bibliothèques"),
     ("vision_analysis", "intelligence", "Analyse Vision"),
+    (
+        "vision_portainer",
+        "portainer",
+        "Lister les environnements Docker ou lire les conteneurs d’un environnement",
+    ),
     ("vision_context", "context", "Contexte et recommandations"),
     (
         "vision_propose",
@@ -31,12 +36,21 @@ fn schema(name: &str) -> Value {
     if name == "vision_propose" {
         json!({"type":"object","additionalProperties":false,
             "required":["kind","title","justification","consequences"],
-            "properties":{"kind":{"type":"string","enum":["film_add","seerr_request","lidarr_artist","quality_review","storage_review"]},
+            "properties":{"kind":{"type":"string","enum":["film_add","seerr_request","lidarr_artist","quality_review","storage_review","portainer_restart"]},
             "title":{"type":"string","maxLength":180},"justification":{"type":"string","maxLength":1000},
             "consequences":{"type":"string","maxLength":1000}}})
+    } else if name == "vision_portainer" {
+        json!({"type":"object","additionalProperties":false,
+            "properties":{"environment":{"type":"integer","minimum":1}}})
     } else {
         json!({"type":"object","additionalProperties":false,"properties":{}})
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PortainerArgs {
+    environment: Option<u64>,
 }
 
 /// Handles only explicitly allowed MCP methods; never dispatches arbitrary HTTP routes.
@@ -98,7 +112,9 @@ pub(super) async fn handle(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            if name != "vision_propose" && !args.as_object().is_some_and(|obj| obj.is_empty()) {
+            if !matches!(name, "vision_propose" | "vision_portainer")
+                && !args.as_object().is_some_and(|obj| obj.is_empty())
+            {
                 return Ok(rpc_error(id, -32602, "Arguments invalides").into_response());
             }
             let output = match name {
@@ -106,6 +122,27 @@ pub(super) async fn handle(
                 "vision_integrations" => context::integrations(State(c)).await.0,
                 "vision_libraries" => context::libraries(State(c)).await.0,
                 "vision_analysis" => context::intelligence(State(c)).await.0,
+                "vision_portainer" => {
+                    let Ok(args) = serde_json::from_value::<PortainerArgs>(args) else {
+                        return Ok(
+                            rpc_error(id, -32602, "Arguments Portainer invalides").into_response()
+                        );
+                    };
+                    if args.environment == Some(0) {
+                        return Ok(rpc_error(id, -32602, "Environnement Portainer invalide")
+                            .into_response());
+                    }
+                    match crate::app::diagnostics::portainer::inventory(&c, args.environment).await
+                    {
+                        Ok(data) => data,
+                        Err(_) => {
+                            let result = json!({"content":[{"type":"text",
+                                "text":"Inventaire Portainer indisponible"}],"isError":true});
+                            return Ok(Json(json!({"jsonrpc":"2.0","id":id,"result":result}))
+                                .into_response());
+                        }
+                    }
+                }
                 "vision_context" => {
                     assessment::context(
                         State(c),

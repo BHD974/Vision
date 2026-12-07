@@ -28,7 +28,7 @@ La disponibilité des API Plex, Quven, Tdarr Free et RDT-Client ne doit jamais �
 
 ## Invariants
 
-Aucune action automatique (grab, upgrade, import, transcodage, suppression), aucune écriture sur les médias, aucun accès direct au NAS, aucun LLM ni service d'IA payant.
+Aucune action automatique (grab, upgrade, import, transcodage, suppression), aucune écriture sur les médias, aucun accès direct au NAS, aucun LLM ni service d'IA payant. Aucune fusion et aucune publication sans décision explicite de Tony.
 
 ## Vérifications attendues
 
@@ -39,6 +39,7 @@ Tests unitaires sur sources manquantes, invalides ou contradictoires, preuve abs
 - Route GET privée `/api/intelligence/summary` : lectures Radarr/Sonarr à la demande, à partir des handlers existants, sans lecture directe du NAS ni modification de médias.
 - Les diagnostics Radarr Media Doctor et les fichiers à examiner du Storage Optimizer sont repris depuis les projections existantes ; les scans Sonarr `episodefile` ne sont **pas** relancés.
 - La couverture Plex/Quven/Tdarr/RDT reste inconnue ; les outils Media Doctor et Storage Optimizer ne sont que partiellement inspectés. Les observations bornées ont leur provenance et leur niveau de confiance.
+- L'intégration graphique Vision et le contrôle de rafraîchissement sont l'étape suivante après validation de la CI sur le SHA exact. Pas de collecte périodique.
 
 ## Robustesse des preuves
 
@@ -75,6 +76,10 @@ Une section `diagnostics` présente ne suffit pas à établir un résultat compl
 ## État complet côté navigateur
 
 Même si une réponse affirme `incomplete: false`, Vision conserve l'état incomplet dès qu'une observation est explicitement non vérifiée ou que `totalFindings` ne correspond pas à la somme des entrées détaillées et omises. Ce contrôle supplémentaire ne modifie aucune donnée amont.
+
+## Recette avant fusion
+
+La fiche de validation manuelle est disponible dans `docs/INTELLIGENCE_RECETTE.md`. Elle décrit la couverture réelle des intégrations et les tests à effectuer avant toute fusion.
 
 ## Identifiants absents dans les diagnostics
 

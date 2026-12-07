@@ -1,10 +1,18 @@
+import {translate as tr,currentLocale} from './i18n.js';
 import { apiFetch } from '../api.js';
 import { libraryRow, historyRow } from './dom.js';
 import { downloadPredictiveDiagnostic } from './predictive-diagnostic.js';
 
 const SOURCES={radarr:'Radarr',sonarr:'Sonarr',plex:'Plex',quven:'Quven',tdarr:'Tdarr',rdt:'RDT-Client',media_doctor:'Media Doctor',storage_optimizer:'Storage Optimizer'};
-const STATES={confirmed:'vérifiée',partial:'partielle',unknown:'non inspectée',unavailable:'indisponible'};
-const LABELS={radarr_monitored_missing:'Film suivi sans fichier',radarr_zero_size:'Taille nulle',radarr_unknown_size:'Taille inconnue',radarr_unknown_codec:'Codec inconnu',radarr_unknown_resolution:'Résolution inconnue',radarr_invalid_identity:'Identité invalide',radarr_duplicate_identity:'Identité en doublon',radarr_codec_review_candidate:'Candidat AV1 à examiner (gain et qualité non garantis)',sonarr_large_series:'Série volumineuse (au moins 100 Gio)'};
+const STATES={confirmed:'verified',partial:'partial',unknown:'unknown',unavailable:'unavailable'};
+const stateLabel=value=>tr('predictive.runtime.'+{verified:0,partial:1,unknown:2,unavailable:3}[value],{verified:'vérifiée',partial:'partielle',unknown:'non inspectée',unavailable:'indisponible'}[value]??value);
+const LABELS={radarr_monitored_missing:tr('predictive.runtime.4',"Film suivi sans fichier"),radarr_zero_size:tr('predictive.runtime.5',"Taille nulle"),radarr_unknown_size:tr('predictive.runtime.6',"Taille inconnue"),radarr_unknown_codec:tr('predictive.runtime.7',"Codec inconnu"),radarr_unknown_resolution:tr('predictive.runtime.8',"Résolution inconnue"),radarr_invalid_identity:tr('predictive.runtime.9',"Identité invalide"),radarr_duplicate_identity:tr('predictive.runtime.10',"Identité en doublon"),radarr_codec_review_candidate:tr('predictive.runtime.11',"Candidat AV1 à examiner (gain et qualité non garantis)"),sonarr_large_series:tr('predictive.runtime.12',"Série volumineuse (au moins 100 Gio)")};
+const findingText=code=>{
+ const key={radarr_monitored_missing:4,radarr_zero_size:5,radarr_unknown_size:6,
+  radarr_unknown_codec:7,radarr_unknown_resolution:8,radarr_invalid_identity:9,
+  radarr_duplicate_identity:10,radarr_codec_review_candidate:11,sonarr_large_series:12}[code];
+ return tr('predictive.runtime.'+key,LABELS[code]);
+};
 const MAX_DISPLAYED=10, MIN_REFRESH_MS=300000;
 const REQUEST_TIMEOUT_MS=30000;
 // Priority is an ordinal review order, not a predicted impact or probability.
@@ -29,6 +37,7 @@ export function findingPriority(item,sources){
 }
 const PRIORITY_ORDER={high:0,review:1,info:2,verify:3};
 const PRIORITY_LABEL={high:'Prioritaire',review:'À examiner',info:'Information',verify:'À vérifier'};
+const priorityText={high:13,review:14,info:15,verify:16};
 export function intelligenceModel(report,options={}){
  const sources=report?.sources && typeof report.sources==='object' && !Array.isArray(report.sources)?report.sources:{};
  const coverage=Object.entries(SOURCES).map(([key,label])=>({label,state:Object.hasOwn(STATES,sources[key])?STATES[sources[key]]:STATES.unknown}));
@@ -118,7 +127,7 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
   document.getElementById('intelligence-playback').replaceChildren();
   document.getElementById('predictive-signals').replaceChildren();exportButton.disabled=true;
   controller?.abort();controller=null;
-  button.disabled=false;status.textContent='Analyse non lancée.';
+  button.disabled=false;status.textContent=tr('predictive.runtime.17',"Analyse non lancée.");
   sources.replaceChildren();list.replaceChildren();document.getElementById('intelligence-quality').replaceChildren();
   sourceFilter.value='all';kindFilter.value='all';priorityFilter.value='all';visibleLimit=MAX_DISPLAYED;more.hidden=true;
  }
@@ -127,16 +136,16 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
   more.hidden=model.hidden===0||visibleLimit>=100;
   sources.replaceChildren(...model.coverage.map(item=>{
    const kind=item.label==='Media Doctor'?'diagnostics':item.label==='Storage Optimizer'?'storage':'documentaries';
-   return serviceRow(item.label,'Disponibilité : '+item.state,item.label,kind);
+   return serviceRow(item.label,tr('predictive.runtime.availability','Disponibilité : {state}',{state:stateLabel(item.state)}),item.label,kind);
   }));
   const playback=document.getElementById('intelligence-playback');
   playback.replaceChildren();
   for(const item of playbackObservations(lastPlayback)){
-   const parts=[item.samples+' relevés sur 24 h (lectures actives ou non)',item.stale?'Données anciennes ou absentes':'Dernier échantillon récent'];
-   parts.push(item.ratio===null?'Part de transcodage inconnue':item.ratio+' % des sessions échantillonnées en transcodage');
-   parts.push(item.sessions+' observations de sessions avec mode connu');
-   if(item.peak!==null)parts.push('Pic observé : '+(item.peak/1000).toFixed(1)+' Mbit/s ('+item.bandwidthSamples+' échantillons)');
-   if(!item.stale&&item.known>=10&&item.sessions>=10&&item.ratio>=50)parts.push('Transcodage fréquent à examiner');
+   const parts=[tr('predictive.dynamic.samples24','{count} relevés sur 24 h (lectures actives ou non)',{count:item.samples}),item.stale?tr('predictive.runtime.19',"Données anciennes ou absentes"):tr('predictive.runtime.20',"Dernier échantillon récent")];
+   parts.push(item.ratio===null?tr('predictive.runtime.21',"Part de transcodage inconnue"):tr('predictive.dynamic.transcodeRate','{ratio} % des sessions échantillonnées en transcodage',{ratio:item.ratio}));
+   parts.push(tr('predictive.dynamic.sessions','{count} observations de sessions avec mode connu',{count:item.sessions}));
+   if(item.peak!==null)parts.push(tr('predictive.dynamic.peakBandwidth','Pic observé : {value} Mbit/s ({count} échantillons)',{value:(item.peak/1000).toLocaleString(currentLocale(),{maximumFractionDigits:1,minimumFractionDigits:1}),count:item.bandwidthSamples}));
+   if(!item.stale&&item.known>=10&&item.sessions>=10&&item.ratio>=50)parts.push(tr('predictive.runtime.22',"Transcodage fréquent à examiner"));
    playback.append(serviceRow(SOURCES[item.source],parts.join(' · ')));
   }
   exportButton.disabled=!Array.isArray(lastPredictive?.sources);
@@ -144,16 +153,16 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
   predictive.replaceChildren();
   if(!Array.isArray(lastPredictive?.sources)){
    const pending=document.createElement('p');pending.className='muted';
-   pending.textContent='Historique local indisponible ou incomplet.';predictive.append(pending);
+   pending.textContent=tr('predictive.runtime.18',"Historique local indisponible ou incomplet.");predictive.append(pending);
   }else for(const item of lastPredictive.sources){
    const label=item.source==='plex'?'Plex':item.source==='quven'?'Quven':null;
    if(!label)continue;
    const safe=Number.isSafeInteger(item.samples)&&item.samples>=0?item.samples:0;
    const complete=item.coverage==='sufficient';
-   const details=[safe+' relevés minute · 14 jours',complete?'Échantillonnage suffisant':item.coverage==='stale'?'Données anciennes':'Échantillonnage insuffisant'];
-   if(complete&&Number.isSafeInteger(item.observedPeakSessions))details.push('Pic observé : '+item.observedPeakSessions+' sessions');
-   if(complete&&Number.isSafeInteger(item.transcodePercent))details.push('Transcodage : '+item.transcodePercent+' % des sessions échantillonnées');
-   details.push(complete&&item.pressure==='review'?'Charge historique à examiner':complete?'Aucun signal détecté sur la période':'Risque non évaluable');
+   const details=[tr('predictive.dynamic.minute14','{count} relevés minute · 14 jours',{count:safe}),complete?tr('predictive.runtime.23',"Échantillonnage suffisant"):item.coverage==='stale'?tr('predictive.runtime.24',"Données anciennes"):tr('predictive.runtime.25',"Échantillonnage insuffisant")];
+   if(complete&&Number.isSafeInteger(item.observedPeakSessions))details.push(tr('predictive.dynamic.peakSessions','Pic observé : {count} sessions',{count:item.observedPeakSessions}));
+   if(complete&&Number.isSafeInteger(item.transcodePercent))details.push(tr('predictive.dynamic.rateSessions','Transcodage : {ratio} % des sessions échantillonnées',{ratio:item.transcodePercent}));
+   details.push(complete&&item.pressure==='review'?tr('predictive.runtime.26',"Charge historique à examiner"):complete?tr('predictive.runtime.27',"Aucun signal détecté sur la période"):tr('predictive.runtime.28',"Risque non évaluable"));
    predictive.append(serviceRow(label,details.join(' · ')));
   }
   if(Array.isArray(lastPredictive?.queues)){
@@ -161,12 +170,12 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
     const label=item.source==='radarr'?'Radarr':item.source==='sonarr'?'Sonarr':null;
     if(!label)continue;
     const complete=item.coverage==='sufficient';
-    const details=[(Number.isSafeInteger(item.samples)?item.samples:0)+' observations de file'];
-    details.push(complete?'Historique suffisant':item.coverage==='stale'?'Mesures anciennes':'Historique insuffisant');
-    if(complete&&Number.isSafeInteger(item.latestQueued))details.push('File observée : '+item.latestQueued);
-    if(complete&&Number.isSafeInteger(item.peakQueued))details.push('Pic observé : '+item.peakQueued);
-    details.push(!complete?'Tendance inconnue':item.pressure==='review'?'File à examiner':'Aucun signal détecté sur la période');
-    predictive.append(serviceRow(label+' · file',details.join(' · '),label));
+    const details=[tr('predictive.dynamic.queueCount','{count} observations de file',{count:Number.isSafeInteger(item.samples)?item.samples:0})];
+    details.push(complete?tr('predictive.runtime.29',"Historique suffisant"):item.coverage==='stale'?tr('predictive.runtime.30',"Mesures anciennes"):tr('predictive.runtime.31',"Historique insuffisant"));
+    if(complete&&Number.isSafeInteger(item.latestQueued))details.push(tr('predictive.dynamic.queueLatest','File observée : {count}',{count:item.latestQueued}));
+    if(complete&&Number.isSafeInteger(item.peakQueued))details.push(tr('predictive.dynamic.peakCount','Pic observé : {count}',{count:item.peakQueued}));
+    details.push(!complete?tr('predictive.runtime.32',"Tendance inconnue"):item.pressure==='review'?tr('predictive.runtime.33',"File à examiner"):tr('predictive.runtime.27',"Aucun signal détecté sur la période"));
+    predictive.append(serviceRow(label+' · '+tr('predictive.dynamic.queue','file'),details.join(' · '),label));
    }
   }
   if(Array.isArray(lastPredictive?.storage)){
@@ -174,30 +183,30 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
     const label=item.source==='radarr'?'Radarr':item.source==='sonarr'?'Sonarr':null;
     if(!label)continue;
     const complete=item.coverage==='sufficient';
-    const parts=[(Number.isSafeInteger(item.snapshots)?item.snapshots:0)+' inventaires complets ou partiels'];
-    parts.push(complete?'Historique vérifié':item.coverage==='stale'?'Mesures anciennes':'Historique incomplet');
+    const parts=[tr('predictive.dynamic.inventoryCount','{count} inventaires complets ou partiels',{count:Number.isSafeInteger(item.snapshots)?item.snapshots:0})];
+    parts.push(complete?tr('predictive.runtime.34',"Historique vérifié"):item.coverage==='stale'?tr('predictive.runtime.30',"Mesures anciennes"):tr('predictive.runtime.35',"Historique incomplet"));
     if(complete&&Number.isSafeInteger(item.latestBytes))
-     parts.push('Taille logique : '+(item.latestBytes/1073741824).toFixed(1)+' Gio');
+     parts.push(tr('predictive.dynamic.logicalSize','Taille logique : {value} Gio',{value:(item.latestBytes/1073741824).toLocaleString(currentLocale(),{minimumFractionDigits:1,maximumFractionDigits:1})}));
     if(complete&&Number.isSafeInteger(item.observedDeltaBytes))
-     parts.push('Variation observée : '+(item.observedDeltaBytes/1073741824).toFixed(2)+' Gio');
-    parts.push('Ne mesure pas l’espace libre physique du NAS');
-    predictive.append(serviceRow(label+' · stockage',parts.join(' · '),label));
+     parts.push(tr('predictive.dynamic.delta','Variation observée : {value} Gio',{value:(item.observedDeltaBytes/1073741824).toLocaleString(currentLocale(),{minimumFractionDigits:2,maximumFractionDigits:2})}));
+    parts.push(tr('predictive.runtime.36',"Ne mesure pas l’espace libre physique du NAS"));
+    predictive.append(serviceRow(label+' · '+tr('predictive.dynamic.storage','stockage'),parts.join(' · '),label));
    }
   }
   if(lastPredictive?.tdarr && typeof lastPredictive.tdarr==='object'){
    const item=lastPredictive.tdarr;
    const complete=item.coverage==='sufficient';
-   const parts=[(Number.isSafeInteger(item.samples)?item.samples:0)+' observations Tdarr · live.staged'];
-   parts.push(complete?'Historique suffisant':item.coverage==='stale'?'Mesures anciennes':'Métrique absente ou historique insuffisant');
-   if(complete&&Number.isSafeInteger(item.latestStaged))parts.push('Fichiers staged observés : '+item.latestStaged);
-   if(complete&&Number.isSafeInteger(item.peakStaged))parts.push('Pic observé : '+item.peakStaged);
-   parts.push(!complete?'Pression inconnue':item.pressure==='review'?'Files staged à examiner':'Aucun signal détecté sur la période');
+   const parts=[tr('predictive.dynamic.tdarrSamples','{count} observations Tdarr · live.staged',{count:Number.isSafeInteger(item.samples)?item.samples:0})];
+   parts.push(complete?tr('predictive.runtime.29',"Historique suffisant"):item.coverage==='stale'?tr('predictive.runtime.30',"Mesures anciennes"):tr('predictive.runtime.37',"Métrique absente ou historique insuffisant"));
+   if(complete&&Number.isSafeInteger(item.latestStaged))parts.push(tr('predictive.dynamic.stagedLatest','Fichiers staged observés : {count}',{count:item.latestStaged}));
+   if(complete&&Number.isSafeInteger(item.peakStaged))parts.push(tr('predictive.dynamic.stagedPeak','Pic observé : {count}',{count:item.peakStaged}));
+   parts.push(!complete?tr('predictive.runtime.38',"Pression inconnue"):item.pressure==='review'?tr('predictive.runtime.39',"Files staged à examiner"):tr('predictive.runtime.27',"Aucun signal détecté sur la période"));
    predictive.append(serviceRow('Tdarr Free · staging',parts.join(' · '),'Tdarr'));
   }
   const availableMovies=readMovies();
   const tdarrNote=document.createElement('p');
-  const tdarrState=model.coverage.find(item=>item.label==='Tdarr')?.state||STATES.unknown;
-  tdarrNote.textContent='Tdarr Free : '+tdarrState+' · Les candidats AV1 proviennent de Radarr, sans correspondance fichier Tdarr confirmée.';
+  const tdarrState=stateLabel(model.coverage.find(item=>item.label==='Tdarr')?.state||STATES.unknown);
+  tdarrNote.textContent=tr('predictive.dynamic.tdarrNote','Tdarr Free : {state} · Les candidats AV1 proviennent de Radarr, sans correspondance fichier Tdarr confirmée.',{state:tdarrState});
   sources.append(tdarrNote);
   const quality=document.getElementById('intelligence-quality');
   const radarrVerified=report?.sources?.radarr==='confirmed';
@@ -205,13 +214,13 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
   observations.sort((a,b)=>Number(b.missing.length>0)-Number(a.missing.length>0));
   quality.replaceChildren();
   const summary=document.createElement('p');
-  summary.textContent=!radarrVerified?'Objectifs indisponibles : source Radarr non vérifiée.':observations.length?observations.length+' film(s) avec objectifs non atteints ou à vérifier.':'Aucun écart identifié dans les données chargées ; couverture non garantie.';
+  summary.textContent=!radarrVerified?tr('predictive.runtime.40',"Objectifs indisponibles : source Radarr non vérifiée."):observations.length?tr('predictive.dynamic.qualityCount','{count} film(s) avec objectifs non atteints ou à vérifier.',{count:observations.length}):tr('predictive.runtime.41',"Aucun écart identifié dans les données chargées ; couverture non garantie.");
   quality.append(summary);
   for(const item of observations.slice(0,visibleLimit)){
-   const detail=[item.missing.length?'Non atteint : '+item.missing.join(' · '):'',item.unknown.length?'À vérifier : '+item.unknown.join(' · '):''].filter(Boolean).join(' — ');
+   const detail=[item.missing.length?tr('predictive.dynamic.missing','Non atteint : {items}',{items:item.missing.join(' · ')}):'',item.unknown.length?tr('predictive.dynamic.unknown','À vérifier : {items}',{items:item.unknown.join(' · ')}):''].filter(Boolean).join(' — ');
    quality.append(historyRow(item.title||'Film Radarr #'+item.id,detail,item.poster));
   }
-  if(observations.length>visibleLimit){const note=document.createElement('p');note.textContent=(observations.length-visibleLimit)+' autres films non affichés';quality.append(note);}
+  if(observations.length>visibleLimit){const note=document.createElement('p');note.textContent=tr('predictive.dynamic.extraMovies','{count} autres films non affichés',{count:observations.length-visibleLimit});quality.append(note);}
   more.hidden=(model.hidden===0&&observations.length<=visibleLimit)||visibleLimit>=100;
   const movies=new Map((Array.isArray(availableMovies)?availableMovies:[]).filter(movie=>
    Number.isSafeInteger(movie?.id)&&movie.id>0).map(movie=>[movie.id,movie]));
@@ -223,12 +232,12 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
    const seriesId=item.evidence.find(e=>e.source==='sonarr')?.nativeId;
    const verified=item.availability==='confirmed' && item.evidence.every(e=>model.coverage.some(s=>
     s.label===SOURCES[e.source]&&s.state===STATES.confirmed));
-   const confidence=verified&&item.confidence==='high'?'Confiance élevée'
-    :verified&&item.confidence==='limited'?'Confiance limitée':'Non vérifié';
+   const confidence=verified&&item.confidence==='high'?tr('predictive.runtime.42',"Confiance élevée")
+    :verified&&item.confidence==='limited'?tr('predictive.runtime.43',"Confiance limitée"):tr('predictive.runtime.44',"Non vérifié");
    const movie=movies.get(id),seriesItem=series.get(seriesId);
    const media=movie||seriesItem;
-   const reason=item.code==='radarr_monitored_missing'?'Film surveillé dans Radarr, fichier manquant':LABELS[item.code];
-   const detail=PRIORITY_LABEL[item.priority]+' · '+reason+' · '+confidence+' · Lecture seule';
+   const reason=item.code==='radarr_monitored_missing'?tr('predictive.runtime.45',"Film surveillé dans Radarr, fichier manquant"):findingText(item.code);
+   const detail=tr('predictive.runtime.'+priorityText[item.priority],PRIORITY_LABEL[item.priority])+' · '+reason+' · '+confidence+' · '+tr('predictive.runtime.readonly','Lecture seule');
    if(media && typeof media.title==='string' && media.title.trim()){
     const title=media.title+(media.year?' ('+media.year+')':'');
     return historyRow(title,detail,media.poster);
@@ -236,13 +245,13 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
    return libraryRow(id?'Film Radarr #'+id:seriesId?'Série Sonarr #'+seriesId:reason,detail,'movie');
   }));
   const narrowed=sourceFilter.value!=='all'||kindFilter.value!=='all'||priorityFilter.value!=='all';
-  status.textContent=(model.incomplete?'Couverture incomplète':'Couverture confirmée')+' · '+model.total+' observations'+(narrowed?' · '+model.filteredCount+' correspondance(s)':'')+(model.hidden?' · '+model.hidden+' autres non affichées':'')+(model.omitted?' · '+model.omitted+' sans détail':'')+(model.total===0?' · Aucune observation ne garantit pas une médiathèque saine.':'');
+  status.textContent=tr('predictive.dynamic.coverage','{coverage} · {count} observations',{coverage:model.incomplete?tr('predictive.runtime.47','Couverture incomplète'):tr('predictive.runtime.48','Couverture confirmée'),count:model.total})+(narrowed?tr('predictive.dynamic.matches',' · {count} correspondance(s)',{count:model.filteredCount}):'')+(model.hidden?tr('predictive.dynamic.hidden',' · {count} autres non affichées',{count:model.hidden}):'')+(model.omitted?tr('predictive.dynamic.omitted',' · {count} sans détail',{count:model.omitted}):'')+(model.total===0?tr('predictive.dynamic.noProof',' · Aucune observation ne garantit pas une médiathèque saine.'):'');
  }
  async function loadIntelligence(force=false){
   if(!isAuthenticated()||loading||(!force&&lastSuccess&&Date.now()-lastSuccess<MIN_REFRESH_MS))return;
   const ticket=++request,active=()=>isAuthenticated()&&ticket===request;
   const current=new AbortController();controller=current;
-  loading=true;button.disabled=true;status.textContent='Analyse en cours…';
+  loading=true;button.disabled=true;status.textContent=tr('predictive.runtime.49',"Analyse en cours…");
   try{
    const predictiveRequest=apiFetch('/api/predictive/summary',{
     credentials:'same-origin',cache:'no-store',signal:AbortSignal.any([current.signal,AbortSignal.timeout(8000)])
@@ -255,7 +264,7 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
      current.signal,AbortSignal.timeout(REQUEST_TIMEOUT_MS)
     ])
    });
-   if(!response.ok)throw Error('Analyse indisponible');
+   if(!response.ok)throw Error(tr('predictive.runtime.50',"Analyse indisponible"));
    const data=await response.json();if(!active())return;
    const [playback,predictive]=await Promise.all([playbackRequest,predictiveRequest]);
    if(!active())return;
@@ -268,7 +277,7 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
     document.getElementById('predictive-signals').replaceChildren();exportButton.disabled=true;list.replaceChildren();more.hidden=true;
     document.getElementById('intelligence-quality').replaceChildren();
     document.getElementById('intelligence-playback').replaceChildren();
-    status.textContent=error?.name==='TimeoutError'?'Analyse trop longue, réessaie.':'Analyse indisponible';
+    status.textContent=error?.name==='TimeoutError'?tr('predictive.runtime.51',"Analyse trop longue, réessaie."):tr('predictive.runtime.50',"Analyse indisponible");
    }
   }finally{
    if(active()){loading=false;controller=null;button.disabled=false;}
@@ -280,6 +289,7 @@ export function createIntelligence(isAuthenticated,readMovies=()=>[],readSeries=
  more.addEventListener('click',()=>{
   visibleLimit=Math.min(100,visibleLimit+MAX_DISPLAYED);if(lastReport)render(lastReport);
  });
+ document.addEventListener?.('vision:language',()=>{if(isAuthenticated()&&lastReport)render(lastReport);});
  button.addEventListener('click',()=>loadIntelligence(true));
  exportButton.addEventListener('click',()=>{if(isAuthenticated()&&Array.isArray(lastPredictive?.sources))downloadPredictiveDiagnostic(lastPredictive);});
  return {clearIntelligence,loadIntelligence,refreshIntelligenceMetadata:()=>{if(isAuthenticated()&&lastReport)render(lastReport);}};

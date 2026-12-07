@@ -230,6 +230,7 @@ async fn scan_source(
         return Ok(());
     }
     let previous_id = current.last_event;
+    let language = crate::i18n::notification_language(c).await;
     let mut candidates = Vec::new();
     let mut deferred: Option<(u64, &'static str)> = None;
     let mut series_ids = BTreeMap::new();
@@ -300,6 +301,7 @@ async fn scan_source(
                 event,
                 title,
                 preferences.include_artwork,
+                &language,
             )
             .await,
             kind: kind.to_owned(),
@@ -338,7 +340,7 @@ async fn scan_source(
             continue;
         }
         sent += selected.len();
-        let (title, message) = arr_dispatch::message(&selected);
+        let (title, message) = arr_dispatch::localized_message(&selected, &language);
         let outcome = if post_message(c, &title, &message, preferences.priority)
             .await
             .is_ok()

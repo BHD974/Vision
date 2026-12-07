@@ -1,3 +1,4 @@
+import {setTranslatedLabel,translate as tr,currentLocale} from './i18n.js';
 import { apiFetch } from '../api.js';
 import { releaseVisionScore, compareVisionRelease, visionRecommendation, describeVisionComparison } from './quality.js';
 import { validGrabIdentity, confirmedRelease } from './release-identity.js';
@@ -15,36 +16,36 @@ function showMovieDetails(movie){
  let closed=false;
  let searchSequence=0;
  const isCurrent=()=>isAuthenticated()&&!closed&&activeMovieDetails===requestOwner;
- const close=document.createElement('button');close.type='button';close.className='close-details';close.textContent='Fermer';close.onclick=()=>{closed=true;activeMovieDetails++;panel.hidden=true;panel.replaceChildren();};
- const title=document.createElement('h3');title.textContent=(movie.title||'Film')+' ('+(movie.year||'—')+')';
+ const close=document.createElement('button');close.type='button';close.className='close-details';setTranslatedLabel(close,'common.close',"Fermer");close.onclick=()=>{closed=true;activeMovieDetails++;panel.hidden=true;panel.replaceChildren();};
+ const title=document.createElement('h3');title.textContent=(movie.title||tr("storage.runtime.movie","Film"))+' ('+(movie.year||'—')+')';
  const description=document.createElement('p');description.textContent=movie.overview||'Aucun synopsis disponible.';
- const meta=document.createElement('p');meta.textContent=[movie.hasFile?(movie.quality||'Qualité inconnue'):'Film manquant',movie.videoDynamicRange,movie.runtime?movie.runtime+' min':null,Array.isArray(movie.genres)?movie.genres.join(', '):null].filter(Boolean).join(' · ');
- const search=document.createElement('button');search.type='button';search.textContent='Mettre à niveau — rechercher les versions';
+ const meta=document.createElement('p');meta.textContent=[movie.hasFile?(movie.quality||tr("radarr.release.unknownQuality","Qualité inconnue")):tr("radarr.release.noFile","Film manquant"),movie.videoDynamicRange,movie.runtime?movie.runtime+' min':null,Array.isArray(movie.genres)?movie.genres.join(', '):null].filter(Boolean).join(' · ');
+ const search=document.createElement('button');search.type='button';setTranslatedLabel(search,'interface.feedback.upgrade',"Mettre à niveau — rechercher les versions");
  const feedback=document.createElement('div');feedback.className='release-results';
  search.onclick=async()=>{
   if(!isCurrent()||search.disabled)return;
   const searchId=++searchSequence;
   search.disabled=true;
-  const resultsPanel=openReleasePanel('Radarr · '+(movie.title||'Film')+' ('+(movie.year||'—')+')');
+  const resultsPanel=openReleasePanel('Radarr · '+(movie.title||tr("storage.runtime.movie","Film"))+' ('+(movie.year||'—')+')');
   resultsPanel.append(feedback);
-  feedback.textContent='Recherche interactive dans Radarr…';
+  feedback.textContent=tr('interface.feedback.interactiveRadarr',"Recherche interactive dans Radarr…");
   try{
    const response=await apiFetch('/api/radarr/movies/'+encodeURIComponent(movie.id)+'/releases',{credentials:'same-origin',cache:'no-store'});
    const data=await response.json();if(!isCurrent()||searchId!==searchSequence||!resultsPanel.isConnected)return;if(!response.ok)throw Error(data.error||'Recherche impossible');
    if(!Array.isArray(data.releases))throw Error('Format des résultats Radarr inattendu');
    if(!isCurrent()||searchId!==searchSequence||!resultsPanel.isConnected)return;
    feedback.replaceChildren();
-   const heading=document.createElement('p');heading.textContent='Radarr : '+(data.total??data.count??data.releases.length)+(data.truncated?' (liste limitée)':'')+' · Aucun téléchargement sans confirmation';feedback.append(heading);
-   if(!data.releases.length){const empty=document.createElement('p');empty.textContent='Aucune version trouvée par les indexeurs.';feedback.append(empty);}
+   const heading=document.createElement('p');heading.textContent=tr('radarr.release.summary',"Radarr : {count}{limit} · Aucun téléchargement sans confirmation",{count:data.total??data.count??data.releases.length,limit:data.truncated?tr('radarr.release.limited'," (liste limitée)"):''});feedback.append(heading);
+   if(!data.releases.length){const empty=document.createElement('p');empty.textContent=tr('interface.feedback.noIndexerReleases',"Aucune version trouvée par les indexeurs.");feedback.append(empty);}
    const controls=document.createElement('div');controls.className='release-controls';
-   const sortLabel=document.createElement('label');sortLabel.textContent='Trier par ';
+   const sortLabel=document.createElement('label');sortLabel.textContent=tr('interface.feedback.sort',"Trier par ");
    const sort=document.createElement('select');
-   for(const [value,label] of [['vision','Vision Score'],['score','Score de format'],['size-desc','Taille décroissante'],['size-asc','Taille croissante'],['seeders','Seeders'],['name','Nom']]){
+   for(const [value,label] of [['vision','Vision Score'],['score','Score de format'],['size-desc',tr("storage.sizeDescending","Taille décroissante")],['size-asc','Taille croissante'],['seeders','Seeders'],['name',tr("common.name","Nom")]]){
     const option=document.createElement('option');option.value=value;option.textContent=label;sort.append(option);
    }
    sortLabel.append(sort);controls.append(sortLabel);
-   const titleFilterLabel=document.createElement('label');titleFilterLabel.textContent='Filtrer les noms ';
-   const titleFilter=document.createElement('input');titleFilter.type='search';titleFilter.placeholder='VFF, MULTi, DV, IMAX…';titleFilter.setAttribute('aria-label','Filtrer les releases par nom');
+   const titleFilterLabel=document.createElement('label');titleFilterLabel.textContent=tr('interface.feedback.filterNames',"Filtrer les noms ");
+   const titleFilter=document.createElement('input');titleFilter.type='search';titleFilter.placeholder='VFF, MULTi, DV, IMAX…';titleFilter.setAttribute('aria-label',tr("interface.feedback.filterNames","Filtrer les releases par nom"));
    titleFilterLabel.append(titleFilter);controls.append(titleFilterLabel);
    const group=(name)=>{const field=document.createElement('fieldset');const legend=document.createElement('legend');legend.textContent=name;field.append(legend);controls.append(field);return field;};
    const videoGroup=group('Résolution et version');
@@ -80,10 +81,10 @@ function showMovieDetails(movie){
     wrap.append(check,document.createTextNode(' '+label));languageGroup.append(wrap);
     languageChecks[key]=check;
    }
-   const editionLabel=document.createElement('label');editionLabel.textContent='Édition recherchée (facultatif) ';
+   const editionLabel=document.createElement('label');editionLabel.textContent=tr('interface.feedback.editionFilter',"Édition recherchée (facultatif) ");
    const editionFilter=document.createElement('input');editionFilter.type='search';
    editionFilter.placeholder='Pizza Hut, Director’s Cut…';
-   editionFilter.setAttribute('aria-label','Saisir une édition précise, sans sélection automatique');
+   editionFilter.setAttribute('aria-label',tr("interface.feedback.editionFilter","Saisir une édition précise, sans sélection automatique"));
    editionLabel.append(editionFilter);controls.append(editionLabel);
    const hideLabel=document.createElement('label');
    const hideRejected=document.createElement('input');hideRejected.type='checkbox';
@@ -92,8 +93,8 @@ function showMovieDetails(movie){
    const hideUnseeded=document.createElement('input');hideUnseeded.type='checkbox';hideUnseeded.checked=true;
    seedsLabel.append(hideUnseeded,document.createTextNode(' Masquer les torrents sans seeders'));controls.append(seedsLabel);
    const resetFilters=document.createElement('button');
-   resetFilters.type='button';resetFilters.textContent='Réinitialiser les filtres';
-   resetFilters.setAttribute('aria-label','Effacer les critères de recherche des releases');
+   resetFilters.type='button';setTranslatedLabel(resetFilters,'interface.feedback.resetFilters',"Réinitialiser les filtres");
+   resetFilters.setAttribute('aria-label',tr("interface.feedback.resetFilters","Effacer les critères de recherche des releases"));
    controls.append(resetFilters);
    feedback.append(controls);
    const selection=document.createElement('div');selection.className='release-selection';selection.hidden=true;
@@ -142,15 +143,15 @@ function showMovieDetails(movie){
     const chosen=(checks,labels)=>Object.entries(checks).filter(([,check])=>check.checked).map(([key])=>labels[key]||key);
     const parts=[];
     const resolutions=chosen(resolutionChecks,{'720p':'720p','1080p':'1080p','2160p':'4K'});
-    if(resolutions.length)parts.push('Résolution : '+resolutions.join(' OU '));
+    if(resolutions.length)parts.push(tr("storage.runtime.resolution","Résolution")+' : '+resolutions.join(' OU '));
     const hdr=[hdrDv.checked?'Dolby Vision':null,hdrPlus.checked?'HDR10+':null,hdr10.checked?'HDR10':null,sdr.checked?'SDR':null].filter(Boolean);
     if(hdr.length)parts.push('Vidéo : '+hdr.join(' OU '));
     const languages=chosen(languageChecks,{multi:'MULTi',vf:'VF',vff:'VFF',vfq:'VFQ',vo:'VO'});
-    if(languages.length)parts.push('Langue : '+languages.join(' OU '));
+    if(languages.length)parts.push(tr("interface.labels.language","Langue")+' : '+languages.join(' OU '));
     if(imaxFilter.checked)parts.push('Version : IMAX');
-    if(editionFilter.value.trim())parts.push('Édition : '+editionFilter.value.trim());
-    if(needle)parts.push('Nom : '+titleFilter.value.trim());
-    activeFilters.textContent=parts.length?'Filtres actifs — '+parts.join(' · ')+' (ET entre catégories)':'Aucun critère de recherche actif';
+    if(editionFilter.value.trim())parts.push(tr("notification.movie.edition","Édition")+' : '+editionFilter.value.trim());
+    if(needle)parts.push(tr("common.name","Nom")+' : '+titleFilter.value.trim());
+    activeFilters.textContent=parts.length?tr('radarr.filters.active','Active filters — {filters} (AND between categories)',{filters:parts.join(' · ')}):tr('radarr.filters.none','No active search filters');
     const canGrab=r=>r.source!=='prowlarr'&&r.grabAvailable===true&&validGrabIdentity(r.guid,r.indexerId)&&!isUnseededTorrent(r);
     const recommendations=new Map(releases.map(r=>[r,visionRecommendation(r,currentVision,scores.get(r),comparisons.get(r),canGrab(r))]));
     const eligible=releases.filter(canGrab).length;
@@ -158,7 +159,7 @@ function showMovieDetails(movie){
     const prowlarrOnly=releases.filter(r=>r.source==='prowlarr').length;
     const unavailable=releases.length-eligible-prowlarrOnly;
     const unseeded=data.releases.filter(isUnseededTorrent).length;
-    releaseSummary.textContent=releases.length+' affichée(s) sur '+data.releases.length+' · '+eligible+' téléchargeable(s) via Radarr'+(rejected?' · '+rejected+' rejetée(s) par les règles Radarr (choix manuel possible)':'')+(prowlarrOnly?' · '+prowlarrOnly+' Prowlarr en consultation':'')+(unavailable?' · '+unavailable+' autre(s) indisponible(s)':'')+(hideUnseeded.checked&&unseeded?' · '+unseeded+' torrent(s) sans seeders masqué(s)':'');
+    releaseSummary.textContent=tr('radarr.releases.displayed','{shown} of {total} displayed · {eligible} downloadable via Radarr',{shown:releases.length,total:data.releases.length,eligible})+(rejected?tr('radarr.releases.rejected',' · {count} rejected by Radarr rules (manual selection possible)',{count:rejected}):'')+(prowlarrOnly?tr('radarr.releases.prowlarr',' · {count} Prowlarr results (view only)',{count:prowlarrOnly}):'')+(unavailable?tr('radarr.releases.unavailable',' · {count} other unavailable results',{count:unavailable}):'')+(hideUnseeded.checked&&unseeded?tr('radarr.releases.unseeded',' · {count} unseeded torrents hidden',{count:unseeded}):'');
     releases.sort((a,b)=>{
      if(sort.value==='vision')return (scores.get(b)?.score??-1)-(scores.get(a)?.score??-1)||(b.customFormatScore||0)-(a.customFormatScore||0);
      if(sort.value==='size-desc')return (b.size||0)-(a.size||0);
@@ -170,13 +171,13 @@ function showMovieDetails(movie){
     if(!releases.length){
      const empty=document.createElement('p');
      empty.textContent=data.releases.length
-      ?'Aucune release ne correspond aux filtres sélectionnés. Essaie de retirer un critère ou de réinitialiser les filtres.'
-      :'Aucune release renvoyée par Radarr pour ce film.';
+      ?tr("interface.feedback.noMatchingRelease","Aucune release ne correspond aux filtres sélectionnés. Essaie de retirer un critère ou de réinitialiser les filtres.")
+      :tr("interface.feedback.noIndexerReleases","Aucune release renvoyée par Radarr pour ce film.");
      empty.setAttribute('role','status');
      listing.append(empty);
      if(data.releases.length){
       const clear=document.createElement('button');
-      clear.type='button';clear.textContent='Réinitialiser les filtres';
+      clear.type='button';setTranslatedLabel(clear,'interface.feedback.resetFilters',"Réinitialiser les filtres");
       clear.onclick=()=>resetFilters.click();
       listing.append(clear);
      }
@@ -184,11 +185,11 @@ function showMovieDetails(movie){
     for(const release of releases){
      const item=document.createElement('div');item.className='release-item'+(release.rejected?' rejected':'');
      const name=document.createElement('strong');name.textContent=(release.title||'Version sans titre')+' · ['+(Array.isArray(release.sources)?release.sources.join(' + '):'Radarr')+']';
-     const size=Number.isFinite(release.size)?(release.size/1073741824).toFixed(2)+' Go':'Taille inconnue';
+     const size=Number.isFinite(release.size)?tr('radarr.release.sizeGiB','{size} Gio',{size:(release.size/1073741824).toLocaleString(currentLocale(),{minimumFractionDigits:2,maximumFractionDigits:2})}):tr("predictive.runtime.6","Taille inconnue");
      const languages=Array.isArray(release.languages)?release.languages.map(l=>typeof l==='string'?l:(l&&l.name)||'').filter(Boolean).join(', '):'';
      const sub=document.createElement('small');sub.textContent=[
       release.quality,size,release.indexer,release.protocol?String(release.protocol).toUpperCase():null,
-      languages?'Langues : '+languages:null,
+      languages?tr('settings.languages','Langues')+' : '+languages:null,
       release.seeders!=null?release.seeders+' seeders':null,
       release.peers!=null?release.peers+' peers':null,
       scores.get(release)?'Vision '+scores.get(release).score+' % ('+scores.get(release).unknown+' non vérifié(s))':null,
@@ -197,39 +198,39 @@ function showMovieDetails(movie){
      ].filter(Boolean).join(' · ');
      const impact=document.createElement('small');impact.textContent=describeVisionComparison(comparisons.get(release));
      const recommendation=document.createElement('small');recommendation.textContent=recommendations.get(release)?'Vision suggère : '+recommendations.get(release):'';recommendation.hidden=!recommendations.get(release);
-     const choose=document.createElement('button');choose.type='button';choose.textContent='Examiner cette version';
+     const choose=document.createElement('button');choose.type='button';setTranslatedLabel(choose,'interface.feedback.inspectRelease',"Examiner cette version");
      choose.onclick=()=>{
       selection.hidden=false;selection.replaceChildren();
       const selected=document.createElement('strong');selected.textContent=release.title||'Version sans titre';
-      const notice=document.createElement('p');notice.textContent='Vérifie la version choisie avant de confirmer son envoi à Radarr.';
-      const comparison=document.createElement('p');comparison.textContent='Version actuelle : '+(movie.hasFile?(movie.quality||'Qualité inconnue')+(movie.videoDynamicRange?' · '+movie.videoDynamicRange:''):'Aucun fichier')+' | Version choisie : '+(release.quality||'Qualité inconnue')+(Number.isFinite(release.size)?' · '+(release.size/1073741824).toFixed(2)+' Go':'')+' | Score : '+(release.customFormatScore??'non disponible');
+      const notice=document.createElement('p');notice.textContent=tr('interface.feedback.reviewRadarr',"Vérifie la version choisie avant de confirmer son envoi à Radarr.");
+      const comparison=document.createElement('p');comparison.textContent=tr('radarr.release.compare',"Version actuelle : {current} | Version choisie : {selected} | Score : {score}",{current:movie.hasFile?(movie.quality||tr('radarr.release.unknownQuality',"Qualité inconnue"))+(movie.videoDynamicRange?' · '+movie.videoDynamicRange:''):tr('radarr.release.noFile',"Aucun fichier"),selected:(release.quality||tr('radarr.release.unknownQuality',"Qualité inconnue"))+(Number.isFinite(release.size)?' · '+tr('radarr.release.sizeGiB',"{size} Gio",{size:(release.size/1073741824).toLocaleString(currentLocale(),{minimumFractionDigits:2,maximumFractionDigits:2})}):''),score:release.customFormatScore??tr('common.unknown','Inconnu')});
       const vision=document.createElement('p');const currentScore=assessMovie(movie).vision;const candidate=scores.get(release);vision.textContent=candidate?'Vision : '+(currentScore?currentScore.score+' % actuellement → ':'')+candidate.score+' % estimés · '+candidate.unknown+' critère(s) non vérifié(s)':'Vision : aucun objectif disponible';
       const details=document.createElement('p');details.textContent=candidate?'Critères reconnus : '+(candidate.recognized.join(' · ')||'aucun')+' | Non vérifiés : '+(candidate.unverified.join(' · ')||'aucun'):'';
       const storage=document.createElement('p');storage.textContent=describeVisionComparison(comparisons.get(release))||'Comparaison indisponible';
       selection.append(selected,comparison,vision,details,storage,notice);
       if(canGrab(release)){
-       const confirm=document.createElement('button');confirm.type='button';confirm.textContent='Confirmer le téléchargement dans Radarr';
+       const confirm=document.createElement('button');confirm.type='button';setTranslatedLabel(confirm,'interface.feedback.confirmRadarr',"Confirmer le téléchargement dans Radarr");
        confirm.onclick=async()=>{
         if(!isCurrent()||searchId!==searchSequence||!resultsPanel.isConnected||confirm.disabled||!selection.contains(confirm))return;
-        if(!window.confirm('Confirmer le téléchargement de cette version dans Radarr ?\n\n'+(release.title||'')))return;
+        if(!window.confirm(tr('interface.feedback.confirmRadarr',"Confirmer le téléchargement dans Radarr")+' ?\n\n'+(release.title||'')))return;
         if(!isCurrent()||searchId!==searchSequence||!resultsPanel.isConnected||confirm.disabled||!selection.contains(confirm))return;
-        confirm.disabled=true;notice.textContent='Envoi de la version sélectionnée à Radarr…';
+        confirm.disabled=true;notice.textContent=tr('interface.feedback.sendingRadarr',"Envoi de la version sélectionnée à Radarr…");
         try{
          const response=await apiFetch('/api/radarr/movies/'+encodeURIComponent(movie.id)+'/grab',{
           method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},
           body:JSON.stringify(confirmedRelease(release.guid,release.indexerId,release.title,release.indexer))
          });
          const data=await response.json();if(!response.ok)throw Error(data.error||'Envoi refusé');
-         notice.textContent='Version envoyée à Radarr. Suis son téléchargement dans Radarr ou ton client habituel.';
+         notice.textContent=tr('interface.feedback.sentRadarr',"Version envoyée à Radarr. Suis son téléchargement dans Radarr ou ton client habituel.");
         }catch(err){notice.textContent=err.message;confirm.disabled=false;}
        };
        selection.append(confirm);
-      }else{notice.textContent='Sélection indisponible : release ambiguë, associée à un autre film, identifiant inexploitable ou torrent sans seeders. Relance la recherche si nécessaire.';}
+      }else{notice.textContent=tr('interface.feedback.unavailableRelease',"Sélection indisponible : release ambiguë, associée à un autre film, identifiant inexploitable ou torrent sans seeders. Relance la recherche si nécessaire.");}
       selection.scrollIntoView({behavior:'smooth',block:'nearest'});
      };
      item.append(name,sub,impact,recommendation,choose);listing.append(item);
     }
-    if(!releases.length){listing.textContent='Aucune version avec ces critères.';}
+    if(!releases.length){listing.textContent=tr('interface.feedback.noMatchingRelease',"Aucune version avec ces critères.");}
    }
    resetFilters.onclick=()=>{
     titleFilter.value='';editionFilter.value='';imaxFilter.checked=false;

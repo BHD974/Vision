@@ -1,3 +1,4 @@
+import {setTranslatedLabel,translate as tr} from './i18n.js';
 import { apiFetch } from '../api.js';
 import { rootGroups, rootMatches, renderRootTabs, setRefreshLoading } from './dom.js';
 import { movieCodecCategory } from './quality.js';
@@ -52,26 +53,26 @@ function renderLibrary(){
    (imax==='all'||String(m.edition||'').toLowerCase().includes('imax'));
  });
  const pages=Math.max(1,Math.ceil(filtered.length/pageSize));libraryPage=Math.min(libraryPage,pages-1);
- librarySummary.textContent=filtered.length+' film(s) affichables sur '+scoped.length+' · Page '+(libraryPage+1)+' / '+pages;
+ librarySummary.textContent=tr("library.radarr.pageSummary","Films · {count} / {total} · Page {page} / {pages}",{count:filtered.length,total:scoped.length,page:libraryPage+1,pages});
  results.replaceChildren();
- if(!filtered.length){results.textContent='Aucun film ne correspond aux filtres.';return;}
+ if(!filtered.length){results.textContent=tr("library.feedback.noMovies","Aucun film ne correspond aux filtres.");return;}
  const grid=document.createElement('div');grid.className='library-grid';
  for(const movie of filtered.slice(libraryPage*pageSize,(libraryPage+1)*pageSize)){
   const card=document.createElement('article');card.className='library-card';
-  if(movie.poster){const poster=document.createElement('img');poster.src=movie.poster;poster.alt='Affiche de '+(movie.title||'film');poster.loading='lazy';poster.referrerPolicy='no-referrer';card.append(poster);}
-  const title=document.createElement('strong');title.textContent=(movie.title||'Sans titre')+' ('+(movie.year||'—')+')';
-  const info=document.createElement('small');info.textContent=(movie.hasFile?(movie.quality||'Qualité inconnue'):'Aucun fichier · Manquant')+(movie.hasFile?' · Présent':'')+(movie.videoDynamicRange?' · '+movie.videoDynamicRange:'');
+  if(movie.poster){const poster=document.createElement('img');poster.src=movie.poster;poster.alt=tr('library.presentation.poster',"Affiche de {title}",{title:movie.title||tr('discovery.dynamic.movie',"Film")});poster.loading='lazy';poster.referrerPolicy='no-referrer';card.append(poster);}
+  const title=document.createElement('strong');title.textContent=(movie.title||tr('library.presentation.untitled',"Sans titre"))+' ('+(movie.year||'—')+')';
+  const info=document.createElement('small');info.textContent=(movie.hasFile?(movie.quality||tr("radarr-library.display.quality","Qualité inconnue")):tr("radarr-library.display.missing","Aucun fichier · Manquant"))+(movie.hasFile?tr("radarr-library.display.present"," · Présent"):'')+(movie.videoDynamicRange?' · '+movie.videoDynamicRange:'');
   const assessment=assessMovie(movie);
-  if(assessment.status==='upgrade')info.textContent+=' · À améliorer : '+assessment.missing.join(' ; ');
-  else if(assessment.status==='unknown')info.textContent+=' · À vérifier : '+assessment.unknown.join(' ; ');
-  else if(assessment.status==='satisfied')info.textContent+=' · Objectifs atteints';
-  const details=document.createElement('button');details.type='button';details.textContent='Détails et mise à niveau';details.onclick=()=>showMovieDetails(movie);
+  if(assessment.status==='upgrade')info.textContent+=tr("library.radarr.upgrade"," · À améliorer : {details}",{details:assessment.missing.join(' ; ')});
+  else if(assessment.status==='unknown')info.textContent+=tr("library.radarr.verify"," · À vérifier : {details}",{details:assessment.unknown.join(' ; ')});
+  else if(assessment.status==='satisfied')info.textContent+=tr("library.radarr.satisfied"," · Objectifs atteints");
+  const details=document.createElement('button');details.type='button';setTranslatedLabel(details,"library.feedback.detailsUpgrade","Détails et mise à niveau");details.onclick=()=>showMovieDetails(movie);
   card.append(title,info,details);grid.append(card);
  }
  results.append(grid);
  const nav=document.createElement('div');nav.className='library-pages';
- const prev=document.createElement('button');prev.textContent='Précédent';prev.disabled=libraryPage===0;prev.onclick=()=>{libraryPage--;renderLibrary();};
- const next=document.createElement('button');next.textContent='Suivant';next.disabled=libraryPage>=pages-1;next.onclick=()=>{libraryPage++;renderLibrary();};
+ const prev=document.createElement('button');setTranslatedLabel(prev,"common.previous","Précédent");prev.disabled=libraryPage===0;prev.onclick=()=>{libraryPage--;renderLibrary();};
+ const next=document.createElement('button');setTranslatedLabel(next,"common.next","Suivant");next.disabled=libraryPage>=pages-1;next.onclick=()=>{libraryPage++;renderLibrary();};
  const label=document.createElement('span');label.textContent=(libraryPage+1)+' / '+pages;
  nav.append(prev,label,next);results.append(nav);
 }
@@ -88,18 +89,18 @@ function clearRadarrLibrary(){
 }
 async function loadRadarrMovies(){
  if(radarrLoading)return;
- if(!isAuthenticated()){results.textContent='Connecte-toi dans Compte.';location.hash='compte';return;}
+ if(!isAuthenticated()){results.textContent=tr("integrationSettings.signIn","Connecte-toi dans Compte.");location.hash='compte';return;}
  const g=generation,current=()=>isAuthenticated()&&g===generation;
  radarrLoading=true;setRefreshLoading(button,true);
- if(!radarrLoaded)results.textContent='Chargement de la bibliothèque…';
- else librarySummary.textContent='Actualisation Radarr en cours · données précédentes conservées.';
+ if(!radarrLoaded)results.textContent=tr("library.feedback.loadingLibrary","Chargement de la bibliothèque…");
+ else librarySummary.textContent=tr("library.feedback.refreshingRadarr","Actualisation Radarr en cours · données précédentes conservées.");
  try{
   const response=await apiFetch('/api/radarr/movies',{credentials:'same-origin',cache:'no-store'});
   const data=await response.json();
   if(!current())return;
   if(!response.ok)throw new Error(data.error||'Erreur de connexion');
   libraryRoots=Array.isArray(data.roots)?data.roots.filter(v=>typeof v==='string'&&v):[];libraryMovies=Array.isArray(data.movies)?data.movies:[];radarrLoaded=true;renderLibrary();renderDashboard();setDashboardService('radarr','Bibliothèque chargée');
- }catch(e){if(!current())return;if(radarrLoaded){librarySummary.textContent='Radarr indisponible · affichage des dernières données chargées.';}
+ }catch(e){if(!current())return;if(radarrLoaded){librarySummary.textContent=tr("library.feedback.cachedRadarr","Radarr indisponible · affichage des dernières données chargées.");}
  else {radarrLoaded=false;libraryMovies=[];libraryRoots=[];selectedRoot=null;document.getElementById('movie-root-tabs').replaceChildren();results.textContent=e.message||'Erreur de chargement';}
  setDashboardService('radarr','Lecture indisponible');renderDashboard();}
  finally{if(current()){radarrLoading=false;setRefreshLoading(button,false);}}

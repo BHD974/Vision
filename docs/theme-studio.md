@@ -6,7 +6,7 @@ Open **Paramètres → Options → Thèmes & Apparence** as an administrator.
 
 Pick Cosmic Dark, Mind Stone, Space Stone, Time Stone, Reality Stone, Soul Stone, Infinity Dark or Custom. Color inputs immediately set a custom palette. The opacity slider affects the artwork layers. Use “Restaurer les couleurs d'origine” to reset just palette and opacity; image overrides are not deleted.
 
-These visual preferences use the existing browser-local settings approach and remain available after an ArrManager update. Like the sidebar menu preferences, they are specific to the browser. The login page can use the same local palette before the user signs in.
+These visual preferences use the existing browser-local settings approach and remain available after an Vision update. Like the sidebar menu preferences, they are specific to the browser. The login page can use the same local palette before the user signs in.
 
 The navigation sidebar and upper toolbar use pure black backgrounds in every palette. On desktop, the sidebar artwork stays pinned to the bottom of the viewport when the page scrolls. The Vision banner retains its dark overlay for legibility. The redundant standalone cosmic character upload is no longer offered; the character is part of the hero artwork.
 

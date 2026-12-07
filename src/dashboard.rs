@@ -113,22 +113,25 @@ pub(crate) async fn dashboard_integrations(
         integration_probe(&c, p, "prowlarr", "v1")
     );
     let plex_configured = c.plex.read().await.is_some();
+    let jellyfin_configured = c.jellyfin.read().await.is_some();
     let quven_configured = c.quven.read().await.is_some();
     let tdarr_configured = c.tdarr.read().await.is_some();
     let rdt_configured = c.rdt.read().await.is_some();
     let seerr_configured = c.seerr.read().await.is_some();
     let lidarr_settings = c.lidarr.read().await.clone();
-    let (plex, quven, tdarr, rdt, seerr, lidarr) = tokio::join!(
+    let (plex, quven, tdarr, rdt, seerr, lidarr, jellyfin) = tokio::join!(
         crate::plex::active_sessions(State(c.clone())),
         crate::quven::server(State(c.clone())),
         crate::tdarr::server(State(c.clone())),
         crate::rdt::torrents(State(c.clone())),
         crate::seerr::account(State(c.clone())),
-        integration_probe(&c, lidarr_settings, "lidarr", "v1")
+        integration_probe(&c, lidarr_settings, "lidarr", "v1"),
+        crate::jellyfin::server(State(c.clone()))
     );
     let state = |name: &str, configured: bool, ok: bool| json!({"name":name,"status":if !configured {"unconfigured"} else if ok {"connected"} else {"unavailable"}});
     Ok(Json(json!({"services":[r,s,p,
         state("plex",plex_configured,plex.is_ok()),
+        state("jellyfin",jellyfin_configured,jellyfin.is_ok()),
         state("quven",quven_configured,quven.is_ok()),
         state("tdarr",tdarr_configured,tdarr.is_ok()),
         state("rdt",rdt_configured,rdt.is_ok()),

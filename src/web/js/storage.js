@@ -3,15 +3,18 @@ import { storageSources,scanQuvenStorage } from './storage-sources.js';
 import { formatTdarrMetric } from './tdarr.js';
 import { fileName } from './dom.js';
 import { qualityAssessment } from './quality.js';
+import {translate as tr,currentLocale} from './i18n.js';
 
 const el=id=>document.getElementById(id);
+const units={fr:['To','Go','Mo'],en:['TB','GB','MB'],it:['TB','GB','MB'],de:['TB','GB','MB'],es:['TB','GB','MB']};
 const knownNumber=value=>Number.isSafeInteger(value)&&value>=0;
 export const storageReported=payload=>payload!==null&&typeof payload==='object'&&!Array.isArray(payload);
 export function storageSize(value) {
- if(!knownNumber(value))return 'Indisponible';
+ if(!knownNumber(value))return tr('storage.runtime.unavailable',"Indisponible");
  const unit=value>=1e12?1e12:value>=1e9?1e9:value>=1e6?1e6:1;
- const name=unit===1e12?'To':unit===1e9?'Go':unit===1e6?'Mo':'octets';
- return (value/unit).toLocaleString('fr-FR',{maximumFractionDigits:unit===1?0:2})+' '+name;
+ const labels=units[currentLocale()]??units.fr;
+ const name=unit===1e12?labels[0]:unit===1e9?labels[1]:unit===1e6?labels[2]:tr('storage.runtime.octets','octets');
+ return (value/unit).toLocaleString(currentLocale(),{maximumFractionDigits:unit===1?0:2})+' '+name;
 }
 export function storageLibraryRows(storage) {
  if(!storage||typeof storage.libraries!=='object'||!storage.libraries)return [];
@@ -20,7 +23,7 @@ export function storageLibraryRows(storage) {
    files:knownNumber(value.fileCount)?value.fileCount:null,
    bytes:knownNumber(value.completeBytes)?value.completeBytes:null,
    subtotal:knownNumber(value.knownBytes)?value.knownBytes:null}))
-  .sort((a,b)=>(b.subtotal??-1)-(a.subtotal??-1)||a.name.localeCompare(b.name,'fr'));
+  .sort((a,b)=>(b.subtotal??-1)-(a.subtotal??-1)||a.name.localeCompare(b.name,currentLocale()));
 }
 /** Vision's actual objectives prevent treating large files as approved transcodes. */
 export function storageVisionRows(storage,movies,objectives) {
@@ -30,18 +33,18 @@ export function storageVisionRows(storage,movies,objectives) {
  return eligible.map(item=>{
   const source=indexed.get(item.id);
   const groups=source&&typeof objectives==='function'?objectives(source):null;
-  if(!Array.isArray(groups))return {...item,vision:'Objectifs indisponibles',approved:false};
+  if(!Array.isArray(groups))return {...item,vision:tr('storage.runtime.objectivesUnavailable',"Objectifs indisponibles"),approved:false};
   const check=qualityAssessment(source,groups,true);
-  return {...item,vision:check.status==='satisfied'?'Objectifs atteints':
-   check.status==='upgrade'?'Objectifs non atteints':
-   check.status==='unknown'?'Objectifs à vérifier':'Objectifs non configurés',approved:false};
+  return {...item,vision:check.status==='satisfied'?tr('storage.runtime.objectivesMet',"Objectifs atteints"):
+   check.status==='upgrade'?tr('storage.runtime.objectivesUnmet',"Objectifs non atteints"):
+   check.status==='unknown'?tr('storage.runtime.objectivesReview',"Objectifs à vérifier"):tr('storage.runtime.objectivesUnset',"Objectifs non configurés"),approved:false};
  });
 }
 export function storageReviewRows(storage) {
  return (Array.isArray(storage?.largest)?storage.largest:[])
   .filter(v=>v&&knownNumber(v.size)&&v.size>0&&knownNumber(v.id)&&v.id>0)
-  .slice(0,20).map(v=>({id:v.id,title:typeof v.title==='string'&&v.title.trim()?v.title:'Fichier '+v.id,
-   bytes:v.size,codec:v.codec||'unknown',resolution:v.resolution||'inconnue',
+  .slice(0,20).map(v=>({id:v.id,title:typeof v.title==='string'&&v.title.trim()?v.title:tr('storage.runtime.file','Fichier {id}',{id:v.id}),
+   bytes:v.size,codec:v.codec||'unknown',resolution:v.resolution||tr('storage.runtime.unknownResolution','inconnue'),
    review:v.av1Review===true,savings:null}));
 }
 function row(label,value){
@@ -56,73 +59,73 @@ function card(container,title,details){
 async function read(path){
  const response=await apiFetch(path,{credentials:'same-origin',cache:'no-store'});
  const data=await response.json().catch(()=>({}));
- if(!response.ok)throw Error(data.error||'Source indisponible');
+ if(!response.ok)throw Error(data.error||tr('storage.runtime.sourceUnavailable',"Source indisponible"));
  return data;
 }
 function renderBreakdown(storage,targetId='storage-breakdown') {
  const target=el(targetId);target.replaceChildren();
- for(const [title,counts] of [['Codec',storage?.codecs],['Résolution',storage?.resolutions]]){
+ for(const [title,counts] of [['Codec',storage?.codecs],[tr('storage.runtime.resolution',"Résolution"),storage?.resolutions]]){
   if(!counts||typeof counts!=='object')continue;
   for(const [name,count] of Object.entries(counts)){
-   if(knownNumber(count))target.append(row(title+' · '+name,count.toLocaleString('fr-FR')+' fichier(s)'));
+   if(knownNumber(count))target.append(row(title+' · '+name,tr('storage.runtime.files','{count} fichier(s)',{count:count.toLocaleString(currentLocale())})));
   }
  }
- if(!target.childElementCount)target.textContent='Répartition indisponible.';
+ if(!target.childElementCount)target.textContent=tr('storage.runtime.breakdownUnavailable',"Répartition indisponible.");
 }
 function renderStorage(radarr,sonarr,quven,tdarr,errors,objectives){
  const summary=storageSources(radarr,quven,tdarr),s=radarr?.storage;
  const availableRadarr=storageReported(radarr)&&storageReported(s);
  const cards=el('storage-source-cards');cards.replaceChildren();
  const logical=summary.sources.radarr;
- card(cards,'Radarr · Catalogue',!availableRadarr?'Indisponible · Radarr inaccessible':logical.complete?
-  storageSize(logical.completeBytes)+' · total logique complet':
-  storageSize(logical.knownBytes)+' · sous-total connu, inventaire incomplet');
+ card(cards,'Radarr · '+tr('storage.runtime.catalog','Catalogue'),!availableRadarr?tr('storage.runtime.inaccessible','Indisponible · Radarr inaccessible',{service:'Radarr'}):logical.complete?
+  storageSize(logical.completeBytes)+tr('storage.runtime.completeLogical'," · total logique complet"):
+  storageSize(logical.knownBytes)+tr('storage.runtime.partialLogical'," · sous-total connu, inventaire incomplet"));
  const sonarrStorage=sonarr?.storage;
  const sonarrReady=storageReported(sonarr)&&storageReported(sonarrStorage);
- card(cards,'Sonarr · Catalogue',!sonarrReady?'Indisponible · Sonarr inaccessible':
-  knownNumber(sonarrStorage.completeBytes)?storageSize(sonarrStorage.completeBytes)+' · total logique complet':
-  storageSize(sonarrStorage.knownBytes)+' · sous-total connu, inventaire incomplet');
- card(cards,'Quven · Serveur',storageSize(summary.sources.quven.reportedBytes)+
-  ' · '+(summary.sources.quven.reportedFiles??'—')+' fichier(s) déclarés');
+ card(cards,'Sonarr · '+tr('storage.runtime.catalog','Catalogue'),!sonarrReady?tr('storage.runtime.inaccessible','Indisponible · Sonarr inaccessible',{service:'Sonarr'}):
+  knownNumber(sonarrStorage.completeBytes)?storageSize(sonarrStorage.completeBytes)+tr('storage.runtime.completeLogical'," · total logique complet"):
+  storageSize(sonarrStorage.knownBytes)+tr('storage.runtime.partialLogical'," · sous-total connu, inventaire incomplet"));
+ card(cards,'Quven · '+tr('storage.runtime.server','Serveur'),storageSize(summary.sources.quven.reportedBytes)+
+  ' · '+tr('storage.runtime.declaredFiles','{count} fichier(s) déclarés',{count:summary.sources.quven.reportedFiles??'—'}));
  const metrics=Array.isArray(tdarr)?tdarr:Array.isArray(tdarr?.metrics)?tdarr.metrics:null;
  const metric=metrics?.find(m=>m?.id==='totals.spaceSaved')||null;
- card(cards,'Tdarr · Historique',formatTdarrMetric(metric)+' · économies passées, non prévisionnelles');
+ card(cards,'Tdarr · '+tr('storage.runtime.history','Historique'),formatTdarrMetric(metric)+tr('storage.runtime.pastSavings'," · économies passées, non prévisionnelles"));
  const libraries=el('storage-libraries');libraries.replaceChildren();
  for(const item of storageLibraryRows(s))libraries.append(row(
-  item.name+' · '+(item.files??'?')+' fichier(s)',
-  item.bytes!==null?storageSize(item.bytes):storageSize(item.subtotal)+' · partiel'));
- if(!libraries.childElementCount)libraries.textContent='Bibliothèques indisponibles.';
+  item.name+' · '+tr('storage.runtime.files','{count} fichier(s)',{count:item.files??'?'}),
+  item.bytes!==null?storageSize(item.bytes):storageSize(item.subtotal)+tr('storage.runtime.partial'," · partiel")));
+ if(!libraries.childElementCount)libraries.textContent=tr('storage.runtime.librariesUnavailable',"Bibliothèques indisponibles.");
  renderBreakdown(s);
  const sonarrLibraries=el('storage-sonarr-libraries');sonarrLibraries.replaceChildren();
  for(const item of storageLibraryRows(sonarrStorage))sonarrLibraries.append(row(
-  item.name+' · '+(item.files??'?')+' fichier(s)',
-  item.bytes!==null?storageSize(item.bytes):storageSize(item.subtotal)+' · partiel'));
- if(!sonarrLibraries.childElementCount)sonarrLibraries.textContent='Bibliothèques indisponibles.';
+  item.name+' · '+tr('storage.runtime.files','{count} fichier(s)',{count:item.files??'?'}),
+  item.bytes!==null?storageSize(item.bytes):storageSize(item.subtotal)+tr('storage.runtime.partial'," · partiel")));
+ if(!sonarrLibraries.childElementCount)sonarrLibraries.textContent=tr('storage.runtime.librariesUnavailable',"Bibliothèques indisponibles.");
  renderBreakdown(sonarrStorage,'storage-sonarr-breakdown');
  const sonarrLargest=el('storage-sonarr-largest');sonarrLargest.replaceChildren();
  for(const item of storageReviewRows(sonarrStorage))card(sonarrLargest,item.title,
   storageSize(item.bytes)+' · '+item.codec+' · '+item.resolution+
-  (item.review?' · AV1 à étudier':'')+' · examen manuel uniquement');
- if(!sonarrLargest.childElementCount)sonarrLargest.textContent='Aucun fichier volumineux disponible.';
+  (item.review?tr('storage.runtime.av1Review'," · AV1 à étudier"):'')+tr('storage.runtime.manualOnly'," · examen manuel uniquement"));
+ if(!sonarrLargest.childElementCount)sonarrLargest.textContent=tr('storage.runtime.noLargeFiles',"Aucun fichier volumineux disponible.");
  const largest=el('storage-largest');largest.replaceChildren();
  for(const item of storageVisionRows(s,radarr?.movies,objectives))card(largest,item.title,
   storageSize(item.bytes)+' · '+item.codec+' · '+item.resolution+
-  (item.review?' · AV1 à étudier':'')+' · '+item.vision+' · gain futur indéterminable');
- if(!largest.childElementCount)largest.textContent='Aucun fichier volumineux disponible.';
+  (item.review?tr('storage.runtime.av1Review'," · AV1 à étudier"):'')+' · '+item.vision+tr('storage.runtime.futureUnknown'," · gain futur indéterminable"));
+ if(!largest.childElementCount)largest.textContent=tr('storage.runtime.noLargeFiles',"Aucun fichier volumineux disponible.");
  return summary;
 }
 export function createStorage(isAuthenticated,objectives){
- let generation=0,loading=false;
+ let generation=0,loading=false,lastResult=null;
  function clearStorage(){
-  generation++;loading=false;
+  generation++;loading=false;lastResult=null;
   for(const id of ['storage-source-cards','storage-libraries','storage-breakdown','storage-largest','storage-sonarr-libraries','storage-sonarr-breakdown','storage-sonarr-largest'])el(id).replaceChildren();
-  el('storage-status').textContent='Connexion requise.';
+  el('storage-status').textContent=tr('storage.runtime.signIn',"Connexion requise.");
   el('storage-refresh').disabled=false;
  }
  async function loadStorage(){
   if(!isAuthenticated()||loading||location.hash!=='#storage')return;
-  const ticket=++generation;loading=true;
-  el('storage-refresh').disabled=true;el('storage-status').textContent='Analyse en lecture seule…';
+  const ticket=++generation;loading=true;lastResult=null;
+  el('storage-refresh').disabled=true;el('storage-status').textContent=tr('storage.runtime.readonlyScan',"Analyse en lecture seule…");
   const names=['/api/radarr/movies','/api/sonarr/storage','/api/quven/statistics','/api/tdarr/statistics'];
   const sources=[null,null,null,null],errors=[];
   let sonarrScanBusy=false;
@@ -137,43 +140,51 @@ export function createStorage(isAuthenticated,objectives){
    if(ticket!==generation||!isAuthenticated())return;
    finished++;
    renderStorage(...sources,errors,objectives);
-   el('storage-status').textContent='Analyse en lecture seule · '+finished+'/4 sources traitées.';
+   el('storage-status').textContent=tr('storage.runtime.readonlyProgress','Analyse en lecture seule · {count}/4 sources traitées.',{count:finished});
   }
-  el('storage-status').textContent='Analyse des inventaires Quven…';
+  el('storage-status').textContent=tr('storage.runtime.quvenScanning',"Analyse des inventaires Quven…");
   let review=null,inventoryFailure=null;
   try{review=await scanQuvenStorage(read,()=>ticket===generation&&isAuthenticated()&&location.hash==='#storage');}
   catch(error){inventoryFailure=error;errors.push('Inventaire Quven');}
   if(ticket!==generation||!isAuthenticated())return;
+  if(review&&(review.partial||review.state==='permission'||review.state==='unavailable'))errors.push('Inventaire Quven '+review.state);
+  else if(!review&&!inventoryFailure)errors.push('Inventaire Quven interrompu');
+  lastResult={sources,errors,review,inventoryFailure,sonarrScanBusy};
+  drawResult();loading=false;el('storage-refresh').disabled=false;
+ }
+ function drawResult(){
+  if(!lastResult)return;
+  const {sources,errors,review,inventoryFailure,sonarrScanBusy}=lastResult;
+  renderStorage(...sources,errors,objectives);
   const cards=el('storage-source-cards');
   if(review){
-   const inventoryLabel=review.state==='empty'?'Aucun média':
-    review.state==='permission'?'Accès refusé':
-    review.state==='unavailable'?'Indisponible':
-    review.partial?'Couverture partielle':'Inventaire complet';
+   const inventoryLabel=review.state==='empty'?tr('storage.runtime.emptyMedia',"Aucun média"):
+    review.state==='permission'?tr('storage.runtime.denied',"Accès refusé"):
+    review.state==='unavailable'?tr('storage.runtime.unavailable',"Indisponible"):
+    review.partial?tr('storage.runtime.partialCoverage',"Couverture partielle"):tr('storage.runtime.fullInventory',"Inventaire complet");
    const detail=review.state==='permission'||review.state==='unavailable'?
-    inventoryLabel+' · '+review.errors+' échec(s) · vérifier les autorisations et le diagnostic Quven':
-    review.count+' médias · '+review.pages+' pages · '+review.unknown+' tailles inconnues · '+
-    storageSize(review.knownBytes)+' logiques · '+inventoryLabel+' · non additionné aux autres sources';
-   card(cards,'Quven · Inventaire inspecté',detail);
-   for(const item of review.largest)card(cards,'Quven · '+item.title,storageSize(item.bytes)+' · '+(item.type==='show'?'Série':'Film')+' · '+(item.addedAt?'Ajout : '+new Date(item.addedAt).toLocaleDateString('fr-FR'):'Date inconnue')+' · examen manuel');
-   if(review.partial||review.state==='permission'||review.state==='unavailable')
-    errors.push('Inventaire Quven '+review.state);
+    tr('storage.runtime.quvenFailure','{label} · {count} échec(s) · vérifier les autorisations et le diagnostic Quven',{label:inventoryLabel,count:review.errors}):
+    tr('storage.runtime.quvenSummary','{count} médias · {pages} pages · {unknown} tailles inconnues · {size} logiques · {label} · non additionné aux autres sources',{count:review.count,pages:review.pages,unknown:review.unknown,size:storageSize(review.knownBytes),label:inventoryLabel});
+   card(cards,tr('storage.runtime.inspected',"Quven · Inventaire inspecté"),detail);
+   for(const item of review.largest)card(cards,'Quven · '+item.title,storageSize(item.bytes)+' · '+(item.type==='show'?tr('storage.runtime.series','Série'):tr('storage.runtime.movie','Film'))+' · '+(item.addedAt?tr('storage.runtime.addedDate','Ajout : {date}',{date:new Date(item.addedAt).toLocaleDateString(currentLocale())}):tr('storage.runtime.unknownDate',"Date inconnue"))+tr('storage.runtime.reviewOnly'," · examen manuel"));
+
   }else if(!inventoryFailure){
-   errors.push('Inventaire Quven interrompu');
-   card(cards,'Quven · Inventaire','Analyse interrompue · relancer depuis cet onglet');
-  }else card(cards,'Quven · Inventaire',inventoryFailure?.message==='Bibliothèques Quven indisponibles'?
-   'Bibliothèques indisponibles · vérifier les autorisations Quven':
-   'Indisponible · échec de récupération des bibliothèques');
-  loading=false;el('storage-refresh').disabled=false;
+
+   card(cards,tr('storage.runtime.inventory',"Quven · Inventaire"),tr('storage.runtime.scanInterrupted',"Analyse interrompue · relancer depuis cet onglet"));
+  }else card(cards,tr('storage.runtime.inventory',"Quven · Inventaire"),inventoryFailure?.message==='Bibliothèques Quven indisponibles'?
+   tr('storage.runtime.libraryDenied',"Bibliothèques indisponibles · vérifier les autorisations Quven"):
+   tr('storage.runtime.libraryFetchError',"Indisponible · échec de récupération des bibliothèques"));
+
   const sonarr=sources[1];
   const detail=knownNumber(sonarr?.seriesScanned)&&knownNumber(sonarr?.seriesTotal)?
-   ' · Sonarr : '+sonarr.seriesScanned+'/'+sonarr.seriesTotal+' séries analysées.':'';
+   tr('storage.runtime.seriesScanned',' · Sonarr : {done}/{total} séries analysées.',{done:sonarr.seriesScanned,total:sonarr.seriesTotal}):'';
   el('storage-status').textContent=(sonarrScanBusy?
-   'Analyse Sonarr déjà en cours · résultats Sonarr momentanément indisponibles. Relance l’analyse après la fin du scan.':
+   tr('storage.runtime.sonarrBusy',"Analyse Sonarr déjà en cours · résultats Sonarr momentanément indisponibles. Relance l’analyse après la fin du scan."):
    errors.length||sonarr?.complete===false?
-   'Analyse partielle · '+errors.length+' source(s) indisponible(s).':
-   'Sources consultées · données déclarées, sans addition inter-services.')+detail;
+   tr('storage.runtime.partialResult','Analyse partielle · {count} source(s) indisponible(s).',{count:errors.length}):
+   tr('storage.runtime.sourceDone',"Sources consultées · données déclarées, sans addition inter-services."))+detail;
  }
+ document.addEventListener?.('vision:language',()=>{if(isAuthenticated()&&!loading&&location.hash==='#storage')drawResult();});
  el('storage-refresh').addEventListener('click',loadStorage);
  return {loadStorage,clearStorage};
 }

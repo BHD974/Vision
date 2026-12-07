@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {createRadarrDetails}=require('../src/web/js/radarr-details.js');
 test('logout invalidates movie detail callbacks and prevents reopening while signed out',()=>{
  const previous=global.document;
- const node=()=>({hidden:false,append(){},replaceChildren(){},scrollIntoView(){}});
+ const node=()=>({setAttribute(key,value){this[key]=value;},hidden:false,append(){},replaceChildren(){},scrollIntoView(){}});
  const panel=node();let authenticated=true,current;
  global.document={getElementById:()=>panel,createElement:node};
  try{

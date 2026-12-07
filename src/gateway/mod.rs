@@ -15,7 +15,7 @@ mod mcp;
 pub(crate) mod proposal;
 
 const API_VERSION: &str = "v1";
-const SCOPES: [&str; 16] = [
+const SCOPES: [&str; 17] = [
     "status",
     "integrations",
     "libraries",
@@ -31,6 +31,7 @@ const SCOPES: [&str; 16] = [
     "objectives",
     "context",
     "propose",
+    "portainer",
     "mcp",
 ];
 

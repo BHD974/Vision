@@ -39,6 +39,7 @@ async fn security_headers_cover_public_assets_and_protected_api_responses() {
         "/api/downloads/center",
         "/api/dashboard/activity",
         "/api/intelligence/summary",
+        "/api/monitoring/analytics",
     ] {
         let response = client.get(format!("{base}{path}")).send().await.unwrap();
         assert_eq!(

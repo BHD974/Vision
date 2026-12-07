@@ -49,6 +49,26 @@ pub(crate) async fn checks(c: &Shared) -> Vec<Value> {
     );
     checks.push(
         service(
+            "Whisparr",
+            c,
+            c.whisparr.read().await.clone(),
+            |state, settings| async move {
+                crate::downloads::whisparr::test(State(state), Json(settings)).await
+            },
+        )
+        .await,
+    );
+    checks.push(
+        service(
+            "Jellyfin",
+            c,
+            c.jellyfin.read().await.clone(),
+            |state, settings| async move { crate::jellyfin::test(State(state), Json(settings)).await },
+        )
+        .await,
+    );
+    checks.push(
+        service(
             "Quven",
             c,
             c.quven.read().await.clone(),

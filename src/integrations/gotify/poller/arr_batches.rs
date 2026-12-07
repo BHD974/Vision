@@ -1,11 +1,20 @@
 use super::RecentItem;
 use std::collections::BTreeMap;
 
+fn episode_parts(title: &str) -> Option<(&str, &str)> {
+    for label in ["𝐄́𝐩𝐢𝐬𝐨𝐝𝐞", "Episode", "Episodio"] {
+        if let Some(parts) = title.split_once(&format!("\n{label} : ")) {
+            return Some(parts);
+        }
+    }
+    None
+}
+
 fn episode(item: &RecentItem) -> Option<(&str, u64)> {
     if !item.id.starts_with("sonarr:") {
         return None;
     }
-    let (prefix, rest) = item.title.split_once("\n𝐄́𝐩𝐢𝐬𝐨𝐝𝐞 : ")?;
+    let (prefix, rest) = episode_parts(&item.title)?;
     let line = rest.lines().next()?;
     Some((prefix, line.parse().ok()?))
 }
@@ -78,9 +87,10 @@ pub(super) fn combined(items: &[RecentItem]) -> Option<String> {
         .iter()
         .filter_map(|item| episode(item).map(|(_, n)| n))
         .collect();
-    let (_, rest) = first.title.split_once("\n𝐄́𝐩𝐢𝐬𝐨𝐝𝐞 : ")?;
+    let (_, rest) = episode_parts(&first.title)?;
     let (_, suffix) = rest.split_once('\n').unwrap_or((rest, ""));
-    Some(format!("{prefix}\n𝐄́𝐩𝐢𝐬𝐨𝐝𝐞 : {}\n{suffix}", ranges(numbers)))
+    let label = first.title[prefix.len()..].split_once(" : ")?.0;
+    Some(format!("{prefix}{label} : {}\n{suffix}", ranges(numbers)))
 }
 
 #[cfg(test)]
@@ -102,6 +112,29 @@ mod tests {
         assert_eq!(groups.iter().map(Vec::len).collect::<Vec<_>>(), vec![2, 1]);
         assert!(combined(&groups[0]).unwrap().contains("01-02"));
         assert_eq!(batches(&items, 1, &BTreeMap::new()).len(), 3);
+    }
+
+    #[test]
+    fn localized_episode_labels_preserve_grouping_and_artwork() {
+        for language in ["fr", "en", "es", "it", "de"] {
+            let label = crate::i18n::translate(language, "notification.field.episode");
+            let items: Vec<_> = (6..=10)
+                .map(|id| RecentItem {
+                    id: format!("sonarr:{id}"),
+                    title: format!(
+                        "Series\nSeason : 1\n{label} : {id:02}\n![Poster](https://image.tmdb.org/a.jpg)"
+                    ),
+                    kind: "episode_import".into(),
+                    added_at: id,
+                })
+                .collect();
+            let ids = (6..=10).map(|id| (id, 42)).collect();
+            let groups = batches(&items, 1, &ids);
+            assert_eq!(groups.len(), 1, "{language}");
+            let body = combined(&groups[0]).unwrap();
+            assert!(body.contains(&format!("{label} : 06-10")), "{language}");
+            assert!(body.contains("![Poster](https://image.tmdb.org/a.jpg)"));
+        }
     }
 
     #[test]

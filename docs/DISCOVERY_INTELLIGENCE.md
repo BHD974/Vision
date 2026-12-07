@@ -49,6 +49,6 @@ Les échecs de source sont isolés : aucune API indisponible ne prouve l'absence
 9. Contrôler les affiches portrait, les détails de suggestion et les diagnostics anime, y compris lorsque la source ne fournit aucun résultat.
 10. Vérifier Seerr avec un titre absent, un titre déjà demandé et une réponse sans `mediaInfo` : aucun envoi sans confirmation ; disponibilité inconnue si les preuves manquent.
 11. Contrôler les affiches Quven dans Media Doctor et Monitoring, puis la persistance des paramètres après redémarrage.
-
+12. Valider CI Rustfmt, Clippy, tests Rust/JS sur le SHA final avant toute fusion.
 
 La recette sur une instance réelle reste obligatoire : les tests automatisés ne garantissent pas la couverture des données de chaque serveur.

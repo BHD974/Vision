@@ -1,3 +1,4 @@
+import {translate as tr,currentLocale} from './i18n.js';
 import { combineMovieGroups, normalizeQualityText, qualityAssessment, visionScore, releaseVisionScore, compareVisionRelease, visionRecommendation } from './quality.js';
 
 function sonarrReleaseComparison(episode,file,groups,release,shared){
@@ -27,7 +28,7 @@ function sonarrReleaseRecommendation(episode,release,v){
  if(episode.hasFile===false){
   const aired=Date.parse(episode.airDateUtc||'');
   if(episode.monitored!==true||!Number.isFinite(aired)||aired>Date.now())return null;
-  return v.candidate&&v.candidate.total>0&&v.candidate.matched===v.candidate.total?'Épisode manquant · Tous les objectifs estimés satisfaits':null;
+  return v.candidate&&v.candidate.total>0&&v.candidate.matched===v.candidate.total?tr('sonarr.analysis.met',"Épisode manquant · Tous les objectifs estimés satisfaits"):null;
  }
  if(episode.hasFile!==true)return null;
  return visionRecommendation(release,v.current,v.candidate,v.comparison,true);
@@ -71,7 +72,7 @@ function sonarrInventory(data,now=Date.now()){
  return {available,files,refs,state,summary};
 }
 function sonarrInventoryLabel(s){
- return s.present+' disponible(s) · '+s.missing+' manquant(s) suivis et diffusés · '+s.future+' à venir · '+s.unmonitored+' non suivi(s) sans fichier · '+s.unknown+' indéterminé(s)'+(s.fileCount===null?' · Inventaire fichiers indisponible':' · '+s.fileCount+' fichier(s) associé(s) · '+(s.bytes/1073741824).toFixed(2)+' Gio'+(s.partial?' (partiel)':''));
+ return tr('sonarr.analysis.inventory',"{present} disponible(s) · {missing} manquant(s) suivis et diffusés · {future} à venir · {unmonitored} non suivi(s) sans fichier · {unknown} indéterminé(s)",s)+(s.fileCount===null?tr('sonarr.analysis.filesUnavailable'," · Inventaire fichiers indisponible"):tr('sonarr.analysis.files'," · {count} fichier(s) associé(s) · {size} Gio",{count:s.fileCount,size:(s.bytes/1073741824).toLocaleString(currentLocale(),{minimumFractionDigits:2,maximumFractionDigits:2})})+(s.partial?tr('sonarr.analysis.partial'," (partiel)"):''));
 }
 function sonarrEpisodeAssessment(ep,file,groups){
  if(ep.hasFile!==true)return {status:'absent',vision:null};
@@ -118,7 +119,7 @@ function sonarrQualitySummary(episodes,inventory,settings,series){
  return {score:total?Math.round(100*matched/total):null,maximum:total?Math.round(100*(matched+unknown)/total):null,scored,unscored,total,unknown};
 }
 function sonarrScoreLabel(v){
- return !v||v.score===null?'Vision Score indisponible':'Vision Score : '+v.score+' %'+(v.maximum!==v.score?' (jusqu’à '+v.maximum+' % selon critères non vérifiés)':'');
+ return !v||v.score===null?tr('sonarr.analysis.scoreUnavailable',"Vision Score indisponible"):'Vision Score : '+v.score+' %'+(v.maximum!==v.score?tr('sonarr.analysis.maximum'," (jusqu’à {maximum} % selon critères non vérifiés)",{maximum:v.maximum}):'');
 }
 
 export { sonarrReleaseComparison, sonarrSeasonProjection, sonarrReleaseRecommendation, effectiveSonarrGroups, sonarrInventory, sonarrInventoryLabel, sonarrEpisodeAssessment, sonarrQualitySummary, sonarrScoreLabel };

@@ -144,7 +144,7 @@ fn message_payload<'a>(title: &'a str, message: &'a str, priority: u8) -> Gotify
 }
 
 /// Sends a bounded notification and requires a confirmed Gotify message ID.
-async fn post_message(
+pub(crate) async fn post_message(
     c: &Shared,
     title: &str,
     message: &str,

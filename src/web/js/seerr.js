@@ -1,3 +1,4 @@
+import {translate as tr} from './i18n.js';
 import { apiFetch } from '../api.js';
 
 export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = () => {}) {
@@ -18,7 +19,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
  async function read(path, options = {}) {
   const response = await apiFetch(path, {credentials:'same-origin',cache:'no-store',...options});
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || 'Service Seerr indisponible');
+  if (!response.ok) throw Error(data.error || tr('seerr.message.seerrUnavailable','Service Seerr indisponible'));
   return data;
  }
  const post = (path, body) => read(path, {
@@ -28,6 +29,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   mediaReads.clear();
   generation++; requestRevision++; searchRevision++; settingsRevision++; recentRevision++;
   pending = null; requestBusy = false; nextPage = 1; hasMore = false;
+  el("seerr-confirm-destination").replaceChildren();
   for (const id of ['seerr-url','seerr-api','seerr-query']) el(id).value = '';
   for (const id of ['seerr-feedback','seerr-search-status','seerr-requests-status','seerr-confirm-status','seerr-recent-status']) el(id).textContent = '';
   for (const id of ['seerr-search-results','seerr-request-list','seerr-recent-list']) el(id).replaceChildren();
@@ -45,7 +47,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
    if (!current(g) || revision !== settingsRevision) return;
    el('seerr-url').value = data.url || '';
    el('seerr-feedback').textContent = data.configured
-    ? 'Seerr configuré. Clé API enregistrée côté serveur.' : 'Seerr non configuré.';
+    ? tr('seerr.message.seerrConfiguredApiKeyStoredOnTheServer','Seerr configuré. Clé API enregistrée côté serveur.') : tr('integration.unconfigured.seerr','Seerr non configuré.');
    setDashboardService('seerr',data.configured?'Configuré':'Non configuré');
   } catch (error) {
    if (current(g) && revision === settingsRevision) el('seerr-feedback').textContent = error.message;
@@ -54,15 +56,15 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
  async function saveSettings(save) {
   if (!isAuthenticated() || el('seerr-save').disabled || requestBusy || el('seerr-confirm-dialog').open) return;
   const url = el('seerr-url').value.trim(), api_key = el('seerr-api').value.trim();
-  if (!url || !api_key) { el('seerr-feedback').textContent = 'Renseigne une adresse et une clé API.'; return; }
+  if (!url || !api_key) { el('seerr-feedback').textContent = tr('interface.feedback.addressKey',"Renseigne une adresse et une clé API."); return; }
   const g = generation, revision = ++settingsRevision;
   el('seerr-api').value = '';
   el('seerr-test').disabled = true; el('seerr-save').disabled = true;
-  el('seerr-feedback').textContent = 'Vérification Seerr en cours…';
+  el('seerr-feedback').textContent = tr('interface.feedback.checkingSeerr',"Vérification Seerr en cours…");
   try {
    const data = await post('/api/settings/seerr'+(save?'':'/test'),{url,api_key});
    if (!current(g) || revision !== settingsRevision) return;
-   el('seerr-feedback').textContent = data.saved?'Seerr enregistré et chiffré.':'Connexion Seerr réussie.';
+   el('seerr-feedback').textContent = data.saved?tr('seerr.message.seerrSettingsSavedAndEncrypted','Seerr enregistré et chiffré.'):tr('seerr.message.connectedToSeerr','Connexion Seerr réussie.');
    if (data.saved) { setDashboardService('seerr','Configuré'); invalidateRequests(); }
   } catch (error) {
    if (current(g) && revision === settingsRevision) el('seerr-feedback').textContent = error.message;
@@ -75,6 +77,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
  function invalidateRequests() {
   mediaReads.clear();
   requestRevision++; searchRevision++; recentRevision++; nextPage=1; hasMore=false; pending=null;
+  el("seerr-confirm-destination").replaceChildren();
   el('seerr-search-button').disabled=false;
   el('seerr-request-list').replaceChildren(); el('seerr-search-results').replaceChildren();
   el('seerr-recent-list').replaceChildren();el('seerr-recent-status').textContent='';
@@ -88,10 +91,10 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   return node;
  };
  function requestStatusLabel(value) {
-  return ({1:'En attente',2:'Approuvée',3:'Refusée'})[value] || 'Statut de demande inconnu';
+  return ({1:'En attente',2:'Approuvée',3:'Refusée'})[value] || tr('seerr.message.unknownRequestStatus','Statut de demande inconnu');
  }
  function statusLabel(value) {
-  return ({1:'Inconnu',2:'En attente',3:'En traitement',4:'Partiellement disponible',5:'Disponible'})[value] || 'État inconnu';
+  return ({1:'Inconnu',2:'En attente',3:tr('seerr.message.processing','En traitement'),4:tr('seerr.message.partiallyAvailable','Partiellement disponible'),5:'Disponible'})[value] || 'État inconnu';
  }
  function poster(path) {
   if (typeof path !== 'string' || !/^\/[A-Za-z0-9._-]+$/.test(path)) return null;
@@ -107,7 +110,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   const query=el('seerr-query').value.trim(); if (!query) return;
   const g=generation, revision=++searchRevision;
   el('seerr-search-button').disabled=true;
-  el('seerr-search-status').textContent='Recherche Seerr…';
+  el('seerr-search-status').textContent=tr("library.feedback.searchingSeerr","Recherche Seerr…");
   el('seerr-search-results').replaceChildren();
   try {
    const data=await read('/api/seerr/search?query='+encodeURIComponent(query));
@@ -120,7 +123,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
     copy.append(text('h4',item.title||'Sans titre'));
     const kind=item.mediaType==='tv'?'Série entière':'Film';
     copy.append(text('p',kind+(item.date?' · '+item.date.slice(0,4):'')));
-    const state=item.status == null?'Non demandé (à vérifier)':statusLabel(item.status);
+    const state=item.status == null?tr('seerr.message.noRequestFoundVerify','Non demandé (à vérifier)'):statusLabel(item.status);
     copy.append(text('p',state));
     card.append(text('span',item.mediaType==='tv'?'SÉRIE':'FILM','seerr-kind'));
     const button=text('button','Demander');button.type='button';
@@ -128,7 +131,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
     button.addEventListener('click',()=>preview(item));
     copy.append(button);card.append(copy);el('seerr-search-results').append(card);
    }
-   el('seerr-search-status').textContent=(data.results||[]).length+' résultat(s) affiché(s).';
+   el('seerr-search-status').textContent=(data.results||[]).length+tr('seerr.message.resultsShown',' résultat(s) affiché(s).');
   } catch (error) {
    if(current(g)&&revision===searchRevision)el('seerr-search-status').textContent=error.message;
   } finally {if(current(g)&&revision===searchRevision)el('seerr-search-button').disabled=false;}
@@ -136,23 +139,38 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
  async function preview(item, feedback=el('seerr-search-status'), stillCurrent=()=>true) {
   if(!isAuthenticated())return false;
   if(requestBusy||el('seerr-save').disabled||el('seerr-confirm-dialog').open){
-   feedback.textContent='Une vérification Seerr est déjà en cours ou la configuration est momentanément indisponible.';
+   feedback.textContent=tr('interface.feedback.busySeerr',"Une vérification Seerr est déjà en cours ou la configuration est momentanément indisponible.");
    return;
   }
   const g=generation, revision=searchRevision;
   requestBusy=true; pending=null;
-  feedback.textContent='Vérification Seerr de la suggestion…';
+  feedback.textContent=tr("library.feedback.checkingSuggestion","Vérification Seerr de la suggestion…");
   try {
    const intent={mediaType:item.mediaType,mediaId:item.id,is4k:false};
    const data=await post('/api/seerr/request/validate',intent);
    if(!current(g)||revision!==searchRevision||!stillCurrent())return false;
-   if(data.valid!==true||data.availabilityVerified!==true||data.accountId<=0||data.mediaId!==item.id||data.mediaType!==item.mediaType)throw Error('Confirmation Seerr indisponible.');
-   pending={intent,accountId:data.accountId};
-   el('seerr-confirm-media').textContent=(item.title||'Média')+' · '+(item.mediaType==='tv'?'Série complète':'Film')+(item.overview?' — '+item.overview:'');
-   el('seerr-confirm-account').textContent='Demande effectuée via le compte Seerr : '+(data.accountDisplayName||'#'+data.accountId);
-   el('seerr-confirm-status').textContent='Disponibilité vérifiée : aucune demande existante détectée pour ce format. Aucun envoi sans confirmation.';
+   if(data.valid!==true||data.availabilityVerified!==true||data.accountId<=0||data.mediaId!==item.id||data.mediaType!==item.mediaType)throw Error(tr('seerr.message.seerrConfirmationUnavailable','Confirmation Seerr indisponible.'));
+   const destinations=await read('/api/seerr/destinations?mediaType='+encodeURIComponent(item.mediaType)+'&is4k=false');
+   if(!current(g)||revision!==searchRevision||!stillCurrent())return false;
+   const select=el('seerr-confirm-destination');select.replaceChildren();
+   for(const destination of destinations.destinations||[]){
+    if(!Number.isSafeInteger(destination.serverId)||destination.serverId<0||typeof destination.rootFolder!=='string')continue;
+    const option=document.createElement('option');
+    option.value=String((destinations.destinations||[]).indexOf(destination));
+    option.textContent=(destination.serverName||'Serveur')+' · '+destination.rootFolder;
+    select.append(option);
+   }
+   if(!select.options.length)throw Error(tr('seerr.message.noRadarrSonarrDestinationAvailableInSeerr','Aucune destination Radarr/Sonarr disponible dans Seerr.'));
+   const choices=destinations.destinations||[];
+   const animeIndex=item.discoveryCategory==='anime'?choices.findIndex(d=>d.isAnimeDefault===true):-1;
+   const index=animeIndex>=0?animeIndex:choices.findIndex(d=>d.isDefault===true);
+   if(index>=0&&Array.from(select.options).some(option=>option.value===String(index)))select.value=String(index);
+   pending={intent,accountId:data.accountId,destinations:destinations.destinations};
+   el('seerr-confirm-media').textContent=(item.title||'Média')+' · '+(item.mediaType==='tv'?tr("discovery.dynamic.tvFull","Série complète"):'Film')+(item.overview?' — '+item.overview:'');
+   el('seerr-confirm-account').textContent=tr("seerr.display.account","Demande effectuée via le compte Seerr : {account}",{account:data.accountDisplayName||'#'+data.accountId});
+   el('seerr-confirm-status').textContent=tr("seerr.display.checked","Disponibilité vérifiée : aucune demande existante détectée pour ce format. Aucun envoi sans confirmation.");
    el('seerr-confirm-dialog').showModal();
-   feedback.textContent='Suggestion vérifiée. Aucune demande envoyée : confirmation explicite requise.';
+   feedback.textContent=tr("seerr.display.confirmRequired","Suggestion vérifiée. Aucune demande envoyée : confirmation explicite requise.");
    return true;
   } catch (error) {
    if(current(g)&&stillCurrent())feedback.textContent=error.message;
@@ -161,28 +179,34 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
  }
  async function submitRequest() {
   if(!isAuthenticated()||requestBusy||!pending||!el('seerr-confirm-dialog').open||el('seerr-save').disabled)return;
+  const selection=el('seerr-confirm-destination');
+  const destination=pending.destinations?.[Number(selection.value)];
+  if(!selection.value||!destination||!Number.isSafeInteger(destination.serverId)||destination.serverId<0||typeof destination.rootFolder!=='string'){
+   el('seerr-confirm-status').textContent=tr("library.feedback.validDestination","Choisis une destination valide avant confirmation.");
+   return;
+  }
   requestBusy=true;
   const g=generation, chosen=pending; pending=null;
   el('seerr-confirm-submit').disabled=true;
-  el('seerr-confirm-status').textContent='Envoi de la demande…';
+  el('seerr-confirm-status').textContent=tr("library.feedback.sendingRequest","Envoi de la demande…");
   try {
    const data=await post('/api/seerr/request',{
-    ...chosen.intent,confirmation:{accountId:chosen.accountId,accepted:true}
+    ...chosen.intent,serverId:destination.serverId,rootFolder:destination.rootFolder,confirmation:{accountId:chosen.accountId,accepted:true}
    });
    if(!current(g))return;
-   if(data.submitted!==true)throw Error('Confirmation Seerr incertaine.');
+   if(data.submitted!==true)throw Error(tr('seerr.message.seerrConfirmationUnclear','Confirmation Seerr incertaine.'));
    el('seerr-confirm-dialog').close();
-   el('seerr-search-status').textContent='Demande enregistrée (#'+data.requestId+').';
+   el('seerr-search-status').textContent=tr('seerr.requestSaved',"Demande enregistrée (#{id}).",{id:data.requestId});
    invalidateRequests();
    void loadSeerrRequests();
    onSubmitted(chosen.intent);
   } catch (error) {
-   if(current(g))el('seerr-confirm-status').textContent=error.message+' Vérifie les demandes avant une nouvelle tentative.';
+   if(current(g))el('seerr-confirm-status').textContent=error.message+tr('seerr.message.checkRequestsBeforeRetrying',' Vérifie les demandes avant une nouvelle tentative.');
   } finally {if(current(g)){requestBusy=false;el('seerr-confirm-submit').disabled=false;}}
  }
  async function loadRecentlyAdded(g,revision) {
   const list=el('seerr-recent-list'), status=el('seerr-recent-status');
-  list.replaceChildren();status.textContent='Chargement…';
+  list.replaceChildren();status.textContent=tr("monitoring.loading","Chargement…");
   try {
    const data=await read('/api/seerr/recently-added');
    if(!current(g)||revision!==recentRevision)return;
@@ -204,7 +228,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
     }catch{ /* Keep the explicit identity fallback. */ }
    }
    if(!current(g)||revision!==recentRevision)return;
-   status.textContent=list.childElementCount?'':'Aucun média récent.';
+   status.textContent=list.childElementCount?'':tr('seerr.message.noRecentMedia','Aucun média récent.');
   }catch(error){if(current(g)&&revision===recentRevision)status.textContent=error.message;}
  }
  async function loadSeerrRequests(more=false) {
@@ -212,7 +236,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   const g=generation, revision=++requestRevision, page=more?nextPage:1;
   if(!more)void loadRecentlyAdded(g,++recentRevision);
   el('seerr-requests-more').disabled=true;
-  el('seerr-requests-status').textContent='Chargement des demandes…';
+  el('seerr-requests-status').textContent=tr("library.feedback.loadingRequests","Chargement des demandes…");
   try {
    const data=await read('/api/seerr/requests?page='+page);
    if(!current(g)||revision!==requestRevision)return;
@@ -246,7 +270,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
    }
    nextPage=page+1;hasMore=data.hasMore===true;
    el('seerr-requests-more').hidden=!hasMore;
-   el('seerr-requests-status').textContent=(data.results||[]).length+' demande(s) chargée(s)'+(hasMore?' · autres pages disponibles':'');
+   el('seerr-requests-status').textContent=(data.results||[]).length+tr('seerr.message.requestsLoaded',' demande(s) chargée(s)')+(hasMore?tr('seerr.message.MorePagesAvailable',' · autres pages disponibles'):'');
   }catch(error){if(current(g)&&revision===requestRevision)el('seerr-requests-status').textContent=error.message;}
   finally{if(current(g)&&revision===requestRevision)el('seerr-requests-more').disabled=false;}
  }
@@ -260,7 +284,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
  el('seerr-confirm-submit').addEventListener('click',submitRequest);
  function previewDiscoveryMedia(item,feedback=el('discovery-media-action-status'),stillCurrent=()=>true){
   if(!['movie','tv'].includes(item?.mediaType)||!Number.isSafeInteger(item?.id)||item.id<=0){
-   feedback.textContent='Suggestion invalide : vérification impossible.';
+   feedback.textContent=tr("library.feedback.invalidSuggestion","Suggestion invalide : vérification impossible.");
    return;
   }
   return preview(item,feedback,stillCurrent);

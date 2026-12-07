@@ -18,6 +18,8 @@ pub(super) async fn run() {
     let sonarr_file = config_dir.join("sonarr.enc");
     let prowlarr_file = config_dir.join("prowlarr.enc");
     let plex_file = config_dir.join("plex.enc");
+    let jellyfin_file = config_dir.join("jellyfin.enc");
+    let whisparr_file = config_dir.join("whisparr.enc");
     let quven_file = config_dir.join("quven.enc");
     let quven_mcp_file = config_dir.join("quven-mcp.enc");
     let tdarr_file = config_dir.join("tdarr.enc");
@@ -49,6 +51,8 @@ pub(super) async fn run() {
     let stored_sonarr = load_encrypted_settings(&sonarr_file, secret, "Sonarr").await;
     let stored_prowlarr = load_encrypted_settings(&prowlarr_file, secret, "Prowlarr").await;
     let stored_plex = load_encrypted_settings(&plex_file, secret, "Plex").await;
+    let stored_jellyfin = load_encrypted_settings(&jellyfin_file, secret, "Jellyfin").await;
+    let stored_whisparr = load_encrypted_settings(&whisparr_file, secret, "Whisparr").await;
     let stored_quven = load_encrypted_settings(&quven_file, secret, "Quven").await;
     let stored_tdarr = load_encrypted_settings(&tdarr_file, secret, "Tdarr").await;
     let stored_seerr = load_encrypted_settings(&seerr_file, secret, "Seerr").await;
@@ -107,6 +111,10 @@ pub(super) async fn run() {
         theme_lock: tokio::sync::Mutex::new(()),
         plex: RwLock::new(stored_plex),
         plex_file,
+        jellyfin: RwLock::new(stored_jellyfin),
+        jellyfin_file,
+        whisparr: RwLock::new(stored_whisparr),
+        whisparr_file,
         quven: RwLock::new(stored_quven),
         quven_file,
         quven_mcp: RwLock::new(stored_quven_mcp),
@@ -158,6 +166,9 @@ pub(super) async fn run() {
     tokio::spawn(plex::collect(config.clone()));
     tokio::spawn(monitoring::collect(config.clone()));
     tokio::spawn(gotify::collect(config.clone()));
+    tokio::spawn(crate::app::diagnostics::portainer::alerts::collect(
+        config.clone(),
+    ));
     let app = build_router(config);
     let addr = SocketAddr::from(([0, 0, 0, 0], 8080));
     tracing::info!(%addr, "ARR Manager listening");

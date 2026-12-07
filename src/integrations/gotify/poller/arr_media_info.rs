@@ -42,19 +42,19 @@ fn codec(value: &str) -> Option<&'static str> {
 
 fn language(value: &str) -> Option<&'static str> {
     match value.trim().to_ascii_lowercase().as_str() {
-        "fr" | "fra" | "fre" | "french" => Some("Français"),
-        "en" | "eng" | "english" => Some("Anglais"),
-        "ja" | "jpn" | "japanese" => Some("Japonais"),
-        "es" | "spa" | "spanish" => Some("Espagnol"),
-        "de" | "deu" | "ger" | "german" => Some("Allemand"),
-        "it" | "ita" | "italian" => Some("Italien"),
-        "ko" | "kor" | "korean" => Some("Coréen"),
-        "zh" | "zho" | "chi" | "chinese" => Some("Chinois"),
+        "fr" | "fra" | "fre" | "french" => Some("fr"),
+        "en" | "eng" | "english" => Some("en"),
+        "ja" | "jpn" | "japanese" => Some("ja"),
+        "es" | "spa" | "spanish" => Some("es"),
+        "de" | "deu" | "ger" | "german" => Some("de"),
+        "it" | "ita" | "italian" => Some("it"),
+        "ko" | "kor" | "korean" => Some("ko"),
+        "zh" | "zho" | "chi" | "chinese" => Some("zh"),
         _ => None,
     }
 }
 
-pub(super) fn fields(file: &Value) -> String {
+pub(super) fn fields(file: &Value, locale: &str) -> String {
     let info = &file["mediaInfo"];
     let mut out = String::new();
     if let Some(resolution) = info["resolution"].as_str().filter(|v| {
@@ -109,7 +109,16 @@ pub(super) fn fields(file: &Value) -> String {
             let suffix = if languages.len() > 1 { " (MULTi)" } else { "" };
             out.push_str(&format!(
                 "\n𝐋𝐚𝐧𝐠𝐮𝐞𝐬 : {}{suffix}",
-                languages.into_iter().collect::<Vec<_>>().join(" · ")
+                languages
+                    .into_iter()
+                    .map(|code| crate::i18n::translate(
+                        locale,
+                        &format!("notification.audio.{code}")
+                    ))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect::<Vec<_>>()
+                    .join(" · ")
             ));
         }
     }
@@ -124,17 +133,21 @@ mod tests {
     #[test]
     fn actual_media_info_only() {
         let file = json!({"mediaInfo":{"videoCodec":"HEVC","videoDynamicRangeType":"Dolby Vision HDR10+","audioLanguages":"fra/jpn","resolution":"2160p"}});
-        let result = fields(&file);
+        let result = fields(&file, "fr");
         assert!(result.contains("H265 · DV · HDR10+"));
         assert!(result.contains("Français · Japonais (MULTi)"));
         assert!(result.contains("2160p"));
-        assert!(fields(&json!({"relativePath":"MULTi AV1 HDR10.mkv"})).is_empty());
+        assert!(fields(&file, "en").contains("French · Japanese (MULTi)"));
+        assert!(fields(&file, "de").contains("Französisch · Japanisch (MULTi)"));
+        assert!(fields(&json!({"relativePath":"MULTi AV1 HDR10.mkv"}), "fr").is_empty());
     }
 
     #[test]
     fn subtitles_and_unknown_audio_are_not_claimed() {
-        assert!(
-            fields(&json!({"mediaInfo":{"audioLanguages":"und","subtitles":"fra"}})).is_empty()
-        );
+        assert!(fields(
+            &json!({"mediaInfo":{"audioLanguages":"und","subtitles":"fra"}}),
+            "fr"
+        )
+        .is_empty());
     }
 }

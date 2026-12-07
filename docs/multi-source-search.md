@@ -1,4 +1,4 @@
-# Multi-source release search 
+# Multi-source release search roadmap
 
 ## Search source vs indexer
 - **Search source**: the service queried by ARR Manager (Radarr, Sonarr, Prowlarr).
@@ -13,7 +13,7 @@
 4. **Combined results**: retain source provenance, optionally deduplicate equivalent releases while preserving all source entries and their download routes. Filtering is shared across sources; each result retains its own source-specific grab path.
 5. **Manual grab**: Radarr/Sonarr interactive grabs use fresh server-side validation of the exact release and explicit user confirmation. Prowlarr results require a verified download route and appropriate ARR matching before enabling a grab. No automatic grabs, media edits, imports or deletions.
 
-## Matching and storage boundaries
+## Agreed behavior and storage boundary (November 2026)
 
 - **Counterpart lookup** uses the complete release title and originating indexer name. File size, hashes and protocol can differ across APIs. Multiple distinct Prowlarr records sharing this identity prevent a Prowlarr-derived grab offer.
 - **Display** keeps distinct Prowlarr records. The movie list combines source labels only for a single result per source with the same known size and protocol, an eligible Radarr result, and complete result lists.
@@ -23,5 +23,25 @@
 - Downloads are **always manually selected and confirmed** by the user. Radarr/Sonarr decide how to handle the downloaded file and whether it replaces an existing copy. Do not add duplicate-file checks in ARR Manager.
 - For torrents, a known zero-seeder result remains ineligible for grab. Preserve the existing manual ability to select releases Radarr marks rejected for profile/score reasons.
 
+## Current implementation 
+
+- Encrypted Prowlarr configuration and connection test.
+- Read-only Prowlarr movie search, with repeat observations deduplicated by source record and distinct releases retained.
+- Server-side Prowlarr re-verification and read-only lookup for an exact Radarr counterpart.
+- User-confirmed Radarr grab only when a valid Radarr counterpart is found, with a fresh Radarr check at grab time.
+- Sonarr and direct Prowlarr-only grab handling remain future work; do not claim these are implemented.
+
 ## Why Prowlarr may show more
 Prowlarr can query indexers independently of Radarr/Sonarr's configured categories, restrictions, availability, profiles, and search parameters. Compare the actual query, enabled indexers, categories and limits before assuming a provider is missing releases.
+
+## Delivery order
+- Current PR: clearly label Radarr-origin results.
+- Next PR: Prowlarr connection settings and read-only search, with tests.
+- Then Sonarr read-only library and interactive search, followed by safe manual grab.
+- Finally combined results and verified Prowlarr-to-ARR download handling.
+
+Production deployment remains an explicit user decision.
+
+## First Prowlarr milestone
+
+A server-side `POST /api/settings/prowlarr/test` probe checks `/api/v1/system/status` using the same authenticated, same-origin, private-network-only request safeguards as Radarr. JSON input: `{"url":"http://prowlarr:9696/","api_key":"..."}`. This **does not store credentials**, expose them in responses, query indexers, or enable Prowlarr grabs. Persistent encrypted settings and UI connection form come next.

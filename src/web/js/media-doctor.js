@@ -4,6 +4,7 @@ import { createQuvenImprovable } from './quven-improvable.js';
 import { createMediaRetention } from './media-retention.js';
 
 
+import {translate as tr,currentLocale} from './i18n.js';
 const WATCH_PAGE_SIZE=50, WATCH_MAX_PAGES=40, WATCH_MAX_DETAILS=500;
 const watchId=value=>/^[1-9][0-9]*$/.test(String(value??''))?String(value):null;
 
@@ -18,7 +19,7 @@ export function plexWatchObservation(item){
  const parts=versions.length===1&&Array.isArray(versions[0].parts)?versions[0].parts:[];
  const size=parts.length===1&&Number.isSafeInteger(parts[0].size)&&parts[0].size>0?
   parts[0].size:null;
- return {id,title:typeof item.title==='string'&&item.title.trim()?item.title:'Film non identifié',
+ return {id,title:typeof item.title==='string'&&item.title.trim()?item.title:tr('doctor.runtime.0',"Film non identifié"),
   kind:views===0?'zero_declared':'unknown_counter',size};
 }
 function plexWatchRow(item){
@@ -32,28 +33,32 @@ function plexWatchRow(item){
   img.addEventListener('error',()=>{notePosterFailure(poster);img.remove();},{once:true});
   frame.append(img);}
  name.textContent=item.title;
- detail.textContent=(item.kind==='zero_declared'?'Compteur Plex : 0 lecture':'Compteur Plex non renseigné')+
-  (item.size===null?' · taille inconnue':' · taille déclarée : '+(item.size/1e9).toLocaleString('fr-FR',{maximumFractionDigits:2})+' Go');
+ detail.textContent=(item.kind==='zero_declared'?tr('doctor.runtime.1',"Compteur Plex : 0 lecture"):tr('doctor.runtime.2',"Compteur Plex non renseigné"))+
+  (item.size===null?tr('doctor.runtime.3'," · taille inconnue"):tr('doctor.dynamic.sizeReported',' · taille déclarée : {size} Go',{size:(item.size/1e9).toLocaleString(currentLocale(),{maximumFractionDigits:2})}));
  body.append(name,detail);row.append(frame,body);return row;
 }
 
 const byId=id=>document.getElementById(id);
 const labels={
- monitored_missing:'Film surveillé sans fichier',zero_size:'Taille déclarée : 0 octet',
- unknown_size:'Taille non renseignée',unknown_codec:'Codec inconnu',
- unknown_resolution:'Résolution inconnue',invalid_identity:'Identifiant invalide',
- duplicate_identity:'Identifiant en double',foreign_series_file:'Fichier d’une autre série'
+ monitored_missing:tr('doctor.runtime.4',"Film surveillé sans fichier"),zero_size:tr('doctor.runtime.5',"Taille déclarée : 0 octet"),
+ unknown_size:tr('doctor.runtime.6',"Taille non renseignée"),unknown_codec:tr('doctor.runtime.7',"Codec inconnu"),
+ unknown_resolution:tr('doctor.runtime.8',"Résolution inconnue"),invalid_identity:tr('doctor.runtime.9',"Identifiant invalide"),
+ duplicate_identity:tr('doctor.runtime.10',"Identifiant en double"),foreign_series_file:tr('doctor.runtime.11',"Fichier d’une autre série")
 };
 const severityLabels={warning:'Avertissement',information:'Information'};
-const number=n=>Number.isSafeInteger(n)&&n>=0?n.toLocaleString('fr-FR'):'—';
+const kindKeys={monitored_missing:4,zero_size:5,unknown_size:6,unknown_codec:7,
+ unknown_resolution:8,invalid_identity:9,duplicate_identity:10,foreign_series_file:11};
+const kindText=kind=>tr('doctor.runtime.'+kindKeys[kind],labels[kind]);
+const severityText=level=>tr('doctor.runtime.'+(level==='warning'?12:13),severityLabels[level]);
+const number=n=>Number.isSafeInteger(n)&&n>=0?n.toLocaleString(currentLocale()):'—';
 export function doctorRows(payload,source) {
  if(!payload || !Array.isArray(payload.findings))return [];
  return payload.findings.filter(f=>f && typeof f==='object' && Object.hasOwn(labels,f.kind) &&
   Object.hasOwn(severityLabels,f.severity))
   .map(f=>({source,kind:f.kind,severity:f.severity,
    title:typeof f.title==='string'&&f.title.trim()?f.title:
-    'Média '+(Number.isSafeInteger(f.mediaId)&&f.mediaId>0?f.mediaId:'non identifié'),
-   detail:labels[f.kind]}));
+    'Média '+(Number.isSafeInteger(f.mediaId)&&f.mediaId>0?f.mediaId:tr('doctor.runtime.14',"non identifié")),
+   detail:kindText(f.kind)}));
 }
 const sourceNames={radarr:'Radarr',sonarr:'Sonarr'};
 export function doctorTotals(results) {
@@ -79,7 +84,7 @@ function findingRow(item){
   title=document.createElement('strong'),detail=document.createElement('small');
  row.className='doctor-row doctor-'+item.severity;
  body.className='history-body';title.textContent=item.title;
- detail.textContent=sourceNames[item.source]+' · '+severityLabels[item.severity]+' · '+item.detail;
+ detail.textContent=sourceNames[item.source]+' · '+severityText(item.severity)+' · '+item.detail;
  body.append(title,detail);row.append(body);return row;
 }
 function breakdownRow(label,count){
@@ -103,8 +108,8 @@ export function doctorEmptyFilter(results,source,severity,kind,errors={}) {
  const selected=source==='all'?['radarr','sonarr']:[source];
  const available=selected.filter(name=>doctorSummary(results?.[name]));
  const failed=selected.some(name=>errors?.[name]);
- if(!available.length)return failed?'Sources indisponibles · aucun résultat exploitable.':
-  'Aucune analyse effectuée.';
+ if(!available.length)return failed?tr('doctor.runtime.15',"Sources indisponibles · aucun résultat exploitable."):
+  tr('doctor.runtime.16',"Aucune analyse effectuée.");
  const incomplete=failed||available.length!==selected.length||
   available.some(name=>doctorSummary(results[name]).incomplete);
  const limited=available.some(name=>doctorSummary(results[name]).limited);
@@ -119,14 +124,14 @@ export function doctorEmptyFilter(results,source,severity,kind,errors={}) {
  });
  const unknown=counts.some(count=>!Number.isSafeInteger(count)||count<0);
  const total=counts.reduce((sum,count)=>sum+(Number.isSafeInteger(count)&&count>=0?count:0),0);
- if(incomplete||limited||unknown)return 'Aucun détail disponible pour ce filtre · analyse limitée ou partielle.';
- if(total>0)return 'Des observations existent pour ce filtre, mais aucun détail n’est disponible.';
- return 'Aucune anomalie dans ce filtre.';
+ if(incomplete||limited||unknown)return tr('doctor.runtime.17',"Aucun détail disponible pour ce filtre · analyse limitée ou partielle.");
+ if(total>0)return tr('doctor.runtime.18',"Des observations existent pour ce filtre, mais aucun détail n’est disponible.");
+ return tr('doctor.runtime.19',"Aucune anomalie dans ce filtre.");
 }
 async function read(path) {
  const response=await apiFetch(path,{credentials:'same-origin',cache:'no-store'});
  const data=await response.json().catch(()=>({}));
- if(!response.ok)throw Error(data.error||'Source indisponible');
+ if(!response.ok)throw Error(data.error||tr('doctor.runtime.20',"Source indisponible"));
  return data;
 }
 export function createDoctor(isAuthenticated) {
@@ -139,11 +144,11 @@ export function createDoctor(isAuthenticated) {
   watchMore=byId('doctor-watch-more');
  function drawWatch(){
   renderHistory(watchList,watchMore,watchRows,watchExpanded,plexWatchRow);
-  if(!watchRows.length){watchList.textContent='Aucun film à examiner dans les pages analysées.';}
+  if(!watchRows.length){watchList.textContent=tr('doctor.runtime.21',"Aucun film à examiner dans les pages analysées.");}
  }
  function resetWatch(){
   ++watchRevision;watchBusy=false;watchExpanded=false;watchRows=[];
-  watchButton.disabled=false;watchStatus.textContent='Examen facultatif, lancé uniquement sur demande.';
+  watchButton.disabled=false;watchStatus.textContent=tr('doctor.runtime.22',"Examen facultatif, lancé uniquement sur demande.");
   watchSummary.textContent='';watchList.replaceChildren();watchMore.hidden=true;
  }
  async function scanWatch(){
@@ -157,19 +162,19 @@ export function createDoctor(isAuthenticated) {
   try{
    const overview=await read('/api/plex/overview');
    if(!current())return;
-   if(overview.configured!==true||!Array.isArray(overview.libraries))throw Error('Bibliothèques Plex indisponibles');
+   if(overview.configured!==true||!Array.isArray(overview.libraries))throw Error(tr('doctor.runtime.23',"Bibliothèques Plex indisponibles"));
    const movies=overview.libraries.filter(x=>x.type==='movie'&&watchId(x.id));
-   if(!movies.length){watchStatus.textContent='Aucune bibliothèque de films Plex disponible.';return;}
+   if(!movies.length){watchStatus.textContent=tr('doctor.runtime.24',"Aucune bibliothèque de films Plex disponible.");return;}
    for(const library of movies){
     let offset=0;
     while(true){
      if(!current())return;
      if(pages>=WATCH_MAX_PAGES){incomplete=true;break;}
-     watchStatus.textContent='Lecture Plex · '+scanned+' films parcourus…';
+     watchStatus.textContent=tr('doctor.dynamic.watchProgress','Lecture Plex · {count} films parcourus…',{count:scanned});
      const page=await read('/api/plex/libraries/'+library.id+'/'+offset);
      if(!current())return;
      if(!Array.isArray(page.items)||page.items.length>WATCH_PAGE_SIZE||page.offset!==offset)
-      throw Error('Pagination Plex incohérente');
+      throw Error(tr('doctor.runtime.25',"Pagination Plex incohérente"));
      pages++;
      for(const item of page.items){
       scanned++;
@@ -188,23 +193,21 @@ export function createDoctor(isAuthenticated) {
       break;
      }
      if(!Number.isSafeInteger(page.nextOffset)||page.nextOffset!==offset+WATCH_PAGE_SIZE)
-      throw Error('Pagination Plex incohérente');
+      throw Error(tr('doctor.runtime.25',"Pagination Plex incohérente"));
      offset=page.nextOffset;
     }
     if(incomplete&&pages>=WATCH_MAX_PAGES)break;
    }
    if(!current())return;
-   watchSummary.textContent=zero+' compteur(s) à 0 · '+unknown+
-    ' compteur(s) absents · '+scanned+' films examinés'+
-    (incomplete?' · couverture incomplète':' · bibliothèques parcourues')+
-    (zero+unknown>WATCH_MAX_DETAILS?' · détails limités à '+WATCH_MAX_DETAILS:'');
-   watchStatus.textContent='Observations Plex uniquement. Une absence de lecture déclarée ne prouve pas qu’un film n’a jamais été regardé. Aucune suppression ni estimation de stockage récupérable.';
+   watchSummary.textContent=tr('doctor.dynamic.watchTotals','{zero} compteur(s) à 0 · {unknown} compteur(s) absents · {scanned} films examinés',{zero,unknown,scanned})+
+    (incomplete?tr('doctor.dynamic.coverageIncomplete',' · couverture incomplète'):tr('doctor.dynamic.librariesScanned',' · bibliothèques parcourues'))+
+    (zero+unknown>WATCH_MAX_DETAILS?tr('doctor.dynamic.detailsLimited',' · détails limités à {count}',{count:WATCH_MAX_DETAILS}):'');
+   watchStatus.textContent=tr('doctor.runtime.26',"Observations Plex uniquement. Une absence de lecture déclarée ne prouve pas qu’un film n’a jamais été regardé. Aucune suppression ni estimation de stockage récupérable.");
    drawWatch();
   }catch(error){
    if(current()){
-    watchStatus.textContent='Examen partiel ou indisponible : '+error.message+
-     '. Aucun résultat ne peut être considéré comme exhaustif.';
-    watchSummary.textContent=scanned+' films parcourus avant interruption · couverture incomplète';
+    watchStatus.textContent=tr('doctor.dynamic.watchFailure','Examen partiel ou indisponible : {message}. Aucun résultat ne peut être considéré comme exhaustif.',{message:error.message});
+    watchSummary.textContent=tr('doctor.dynamic.watchInterrupted','{count} films parcourus avant interruption · couverture incomplète',{count:scanned});
     drawWatch();
    }
   }finally{
@@ -225,12 +228,12 @@ export function createDoctor(isAuthenticated) {
    card.className='dash-service';name.textContent=source==='radarr'?'Radarr':'Sonarr';
    const coverage=source==='sonarr'?doctorSeriesCoverage(payload):null;
    details.textContent=info?
-    number(info.total)+' observation(s) · '+number(info.scanned)+' entrée(s) analysée(s)'+
-     (coverage?' · '+number(coverage.scanned)+'/'+number(coverage.total)+' séries parcourues':'')+
-     ' · '+number(payload.bySeverity?.warning??0)+' avertissement(s)'+
-     ' · '+number(payload.bySeverity?.information??0)+' information(s)'+
-     (info.incomplete?' · analyse partielle':'')+(info.limited?' · détails limités':''):
-    errors[source]?'Indisponible · '+errors[source]:'Non analysé';
+    tr('doctor.dynamic.doctorCounts','{total} observation(s) · {scanned} entrée(s) analysée(s)',{total:number(info.total),scanned:number(info.scanned)})+
+     (coverage?tr('doctor.dynamic.seriesScanned',' · {done}/{total} séries parcourues',{done:number(coverage.scanned),total:number(coverage.total)}):'')+
+     tr('doctor.dynamic.warnings',' · {count} avertissement(s)',{count:number(payload.bySeverity?.warning??0)})+
+     tr('doctor.dynamic.infos',' · {count} information(s)',{count:number(payload.bySeverity?.information??0)})+
+     (info.incomplete?tr('doctor.dynamic.partial',' · analyse partielle'):'')+(info.limited?tr('doctor.dynamic.limited',' · détails limités'):''):
+    errors[source]?'Indisponible · '+errors[source]:tr('doctor.runtime.33',"Non analysé");
    card.append(name,details);summary.append(card);
   }
   overview.replaceChildren();
@@ -238,16 +241,15 @@ export function createDoctor(isAuthenticated) {
   if(hasResult){
    const totals=doctorTotals(results);
    const heading=document.createElement('strong');
-   heading.textContent='Bilan des observations · '+number(totals.warning)+' avertissement(s) · '+
-    number(totals.information)+' information(s)';
+   heading.textContent=tr('doctor.dynamic.summary','Bilan des observations · {warnings} avertissement(s) · {infos} information(s)',{warnings:number(totals.warning),infos:number(totals.information)});
    overview.append(heading);
    for(const kindName of Object.keys(labels)){
-    if(totals.byKind[kindName]>0)overview.append(breakdownRow(labels[kindName],totals.byKind[kindName]));
+    if(totals.byKind[kindName]>0)overview.append(breakdownRow(kindText(kindName),totals.byKind[kindName]));
    }
    if(totals.limited||totals.incomplete){
     const note=document.createElement('small');
-    note.textContent=totals.incomplete?'Analyse partielle : seuls les éléments inspectés sont comptés.':
-     'Le récapitulatif porte sur toutes les entrées analysées, même au-delà des 500 détails par service.';
+    note.textContent=totals.incomplete?tr('doctor.runtime.27',"Analyse partielle : seuls les éléments inspectés sont comptés."):
+     tr('doctor.runtime.28',"Le récapitulatif porte sur toutes les entrées analysées, même au-delà des 500 détails par service.");
     overview.append(note);
    }
   }
@@ -270,7 +272,7 @@ export function createDoctor(isAuthenticated) {
   kind.replaceChildren();
   for(const value of ['all',...Object.keys(labels).filter(x=>found.has(x))]){
    const option=document.createElement('option');option.value=value;
-   option.textContent=value==='all'?'Toutes les catégories':labels[value];
+   option.textContent=value==='all'?tr('doctor.runtime.29',"Toutes les catégories"):kindText(value);
    kind.append(option);
   }
   kind.value=found.has(selected)?selected:'all';
@@ -280,7 +282,7 @@ export function createDoctor(isAuthenticated) {
   clearRetention();
   resetWatch();
   generation++;busy=false;results={radarr:null,sonarr:null};errors={};expanded=false;
-  button.disabled=false;status.textContent='Cliquez sur Analyser pour lancer un diagnostic.';
+  button.disabled=false;status.textContent=tr('doctor.runtime.30',"Cliquez sur Analyser pour lancer un diagnostic.");
   sources.value='all';severity.value='all';kind.value='all';updateKinds();summary.replaceChildren();overview.replaceChildren();list.replaceChildren();more.hidden=true;
  }
  async function analyzeDoctor(){
@@ -294,14 +296,14 @@ export function createDoctor(isAuthenticated) {
   ];
   for(const [source,path] of requests){
    if(ticket!==generation||!isAuthenticated())return;
-   status.textContent='Analyse en cours · '+(source==='radarr'?'Radarr':'Sonarr')+'…';
+   status.textContent=tr('media-doctor.analysis',"Analyse en cours · {service}…",{service:source==='radarr'?'Radarr':'Sonarr'});
    try{
     const response=await read(path);
     if(ticket!==generation||!isAuthenticated())return;
     const payload=response.diagnostics;
-    if(!doctorSummary(payload))throw Error('Diagnostic non disponible');
+    if(!doctorSummary(payload))throw Error(tr('doctor.runtime.31',"Diagnostic non disponible"));
     results[source]=payload;
-   }catch(e){if(ticket===generation)errors[source]='Diagnostic indisponible';}
+   }catch(e){if(ticket===generation)errors[source]=tr('doctor.runtime.32',"Diagnostic indisponible");}
    if(ticket!==generation||!isAuthenticated())return;
    updateKinds();draw();
   }
@@ -309,10 +311,11 @@ export function createDoctor(isAuthenticated) {
   const failed=Object.keys(errors).length;
   const partial=Object.values(results).some(r=>r?.incomplete===true);
   const limited=Object.values(results).some(r=>doctorSummary(r)?.limited);
-  status.textContent=(failed||partial?'Diagnostic partiel · '+failed+' source(s) indisponible(s).':
-   'Diagnostic terminé · observations déclarées, sans contrôle physique des fichiers.')+
-   (limited?' Les filtres concernent les 500 détails prioritaires par service ; les totaux portent sur les entrées effectivement analysées.':'');
+  status.textContent=(failed||partial?tr('doctor.dynamic.partialDone','Diagnostic partiel · {count} source(s) indisponible(s).',{count:failed}):
+   tr('doctor.dynamic.complete','Diagnostic terminé · observations déclarées, sans contrôle physique des fichiers.'))+
+   (limited?tr('doctor.dynamic.limitWarning',' Les filtres concernent les 500 détails prioritaires par service ; les totaux portent sur les entrées effectivement analysées.'):'');
  }
+ document.addEventListener?.('vision:language',()=>{if(isAuthenticated()&&location.hash==='#doctor'){updateKinds();draw();if(watchRows.length)drawWatch();}});
  button.addEventListener('click',analyzeDoctor);
  for(const select of [sources,severity,kind])select.addEventListener('change',()=>{expanded=false;draw();});
  more.addEventListener('click',()=>{expanded=!expanded;draw();});

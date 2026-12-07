@@ -35,6 +35,7 @@ test('module preferences do not schedule dashboard or integration reads',async()
 test('History graph failures obey the same authentication and navigation guard as successes',()=>{
  assert.match(source,/catch\{\s*if\(request!==graphGeneration\|\|!isAuthenticated\(\)\|\|location.hash!=='#historique'\)return;\s*samples=\[\]/);
 });
-test('Vision recent Plex cards use the lazy music artwork fallback',()=>{
- assert.match(source,/recentPlexPoster\(x\),'',\(\)=>lazyMusicArtwork\(x\)/);
+test('History recent Plex cards retain lazy music artwork fallback',()=>{
+ assert.match(source,/recentPlexPoster\(x\),musicArtwork:x/);
+ assert.match(source,/x\.musicArtwork\?\(\)=>lazyMusicArtwork\(x\.musicArtwork\)/);
 });

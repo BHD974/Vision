@@ -20,18 +20,18 @@ fn denies_untrusted_tools_and_never_promises_execution() {
 fn only_accepts_exact_secret_free_mcp_endpoints() {
     let mut s = McpSettings {
         api_key: "qva_test-only-profile-key-123456".into(),
-        url: "http://192.168.1.27:5181/mcp".into(),
+        url: "http://10.123.45.67:5181/mcp".into(),
         enabled: true,
         tools: Vec::new(),
     };
     assert!(s.validate().is_ok());
-    assert_eq!(s.origin().unwrap(), "http://192.168.1.27:5181/");
+    assert_eq!(s.origin().unwrap(), "http://10.123.45.67:5181/");
     for url in [
         "",
-        "http://192.168.1.27:5181/",
-        "http://192.168.1.27:5181/mcp/mcp",
-        "http://user:pass@192.168.1.27:5181/mcp",
-        "http://192.168.1.27:5181/mcp?token=abc",
+        "http://10.123.45.67:5181/",
+        "http://10.123.45.67:5181/mcp/mcp",
+        "http://user:pass@10.123.45.67:5181/mcp",
+        "http://10.123.45.67:5181/mcp?token=abc",
     ] {
         s.url = url.into();
         assert!(s.validate().is_err(), "{url}");
@@ -103,7 +103,7 @@ async fn uses_bearer_auth_at_the_exact_mcp_path_and_rejects_bad_keys() {
 fn preserves_separate_encrypted_profile_key() {
     let settings = McpSettings {
         api_key: "qva_test-only-profile-key-123456".to_owned(),
-        url: "http://192.168.1.27:5181/mcp".to_owned(),
+        url: "http://10.123.45.67:5181/mcp".to_owned(),
         enabled: false,
         tools: Vec::new(),
     };
@@ -117,7 +117,7 @@ fn preserves_separate_encrypted_profile_key() {
     assert!(wrong.is_none());
     assert!(McpSettings {
         api_key: "qvn_other-service-key".to_owned(),
-        url: "http://192.168.1.27:5181/mcp".to_owned(),
+        url: "http://10.123.45.67:5181/mcp".to_owned(),
         enabled: true,
         tools: Vec::new()
     }

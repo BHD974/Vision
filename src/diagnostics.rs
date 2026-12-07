@@ -1,8 +1,12 @@
+use crate::downloads::{download_station, qbittorrent, transmission};
 use crate::{integration_settings::check_integration_connection, Service, Shared};
 use axum::{extract::State, Json};
 use serde_json::{json, Value};
 use std::future::Future;
 use std::time::Duration;
+
+#[path = "integrations/portainer.rs"]
+pub(crate) mod portainer;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -101,8 +105,20 @@ pub(crate) use gateway::run as gateway_report;
 
 /// Registers authenticated diagnostic endpoints; the parent router applies session protection.
 pub(crate) fn routes() -> axum::Router<Shared> {
-    use axum::routing::get;
+    use axum::routing::{get, post};
     axum::Router::new()
+        .route(
+            "/api/settings/qbittorrent",
+            get(qbittorrent::status).post(qbittorrent::save),
+        )
+        .route("/api/downloads/qbittorrent", get(qbittorrent::torrents))
+        .merge(download_station::routes())
+        .merge(transmission::routes())
+        .merge(portainer::routes())
+        .route(
+            "/api/settings/qbittorrent/test",
+            post(qbittorrent::test_connection),
+        )
         .route("/api/settings/console/validate", get(validate))
         .route("/api/settings/console/notifications", get(notifications))
         .route("/api/settings/console/discovery", get(discovery_report))
@@ -121,6 +137,19 @@ pub(crate) async fn console_module_js() -> (
             "text/javascript; charset=utf-8",
         )],
         include_str!("web/js/console.js"),
+    )
+}
+
+pub(crate) async fn portainer_js() -> (
+    [(axum::http::header::HeaderName, &'static str); 1],
+    &'static str,
+) {
+    (
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/javascript; charset=utf-8",
+        )],
+        include_str!("web/js/portainer.js"),
     )
 }
 

@@ -330,6 +330,10 @@ pub(crate) async fn collect(c: Shared) {
 mod samples_api;
 pub(crate) use samples_api::samples;
 
+#[path = "monitoring/analytics.rs"]
+mod analytics_api;
+pub(crate) use analytics_api::analytics;
+
 #[path = "monitoring/predictive.rs"]
 mod predictive;
 pub(crate) use predictive::predictive_summary;

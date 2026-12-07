@@ -10,6 +10,7 @@ pub(crate) enum ProposalKind {
     LidarrArtist,
     QualityReview,
     StorageReview,
+    PortainerRestart,
 }
 
 /// A proposal's lifecycle, independent of any integration mutation.

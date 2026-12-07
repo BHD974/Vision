@@ -1,3 +1,4 @@
+import {translate as tr,currentLocale} from './i18n.js';
 import { apiFetch } from '../api.js';
 
 const KEY='arrmanager.theme.studio.v1';
@@ -77,20 +78,21 @@ export function mountThemeStudio(){
  let busy=false;
  const reads=createArtworkReadGuard();
  const rows=new Map();
+ const presetLabels=new Map();
  applyTheme(theme);
  setArtworkUrls(revision,uploaded);
  function render(){
   primary.value=theme.primary;secondary.value=theme.secondary;backdrop.value=theme.void;
   opacity.value=String(theme.opacity);
-  document.getElementById('theme-opacity-value').textContent=theme.opacity+' %';
+  document.getElementById('theme-opacity-value').textContent=new Intl.NumberFormat(currentLocale(),{style:'percent',maximumFractionDigits:0}).format(theme.opacity/100);
   for(const button of presets.querySelectorAll('button[data-preset]')){
    button.setAttribute('aria-pressed',String(button.dataset.preset===theme.id));
   }
  }
  function save(){
   applyTheme(theme);
-  try{localStorage.setItem(KEY,JSON.stringify(theme));status.textContent='Palette enregistrée dans ce navigateur.';}
-  catch{status.textContent='Palette appliquée, mais sauvegarde indisponible.';}
+  try{localStorage.setItem(KEY,JSON.stringify(theme));status.textContent=tr("theme.studio.paletteSaved","Palette enregistrée dans ce navigateur.");}
+  catch{status.textContent=tr("theme.studio.paletteSaveFailed","Palette appliquée, mais sauvegarde indisponible.");}
   render();
  }
  for(const preset of PALETTES){
@@ -100,7 +102,7 @@ export function mountThemeStudio(){
   for(const color of [preset.void,preset.primary,preset.secondary]){
    const segment=document.createElement('span');segment.style.backgroundColor=color;swatch.append(segment);
   }
-  const name=document.createElement('strong');name.textContent=preset.name;
+  const name=document.createElement('strong');presetLabels.set(preset.id,name);name.textContent=preset.id==='custom'?tr("theme.studio.customPalette","Personnalisé"):preset.name;
   button.append(swatch,name);
   button.addEventListener('click',()=>{
    theme=normalizeTheme(preset.id==='custom'?{...theme,id:'custom'}:{...preset,opacity:theme.opacity});
@@ -126,7 +128,7 @@ export function mountThemeStudio(){
    row.preview.hidden=false;
    row.preview.src=assetUrl(kind,revision);
    row.reset.disabled=uploaded[kind]!==true;
-   row.info.textContent=uploaded[kind]?'Personnalisée · stockée dans /config':'Illustration d’origine';
+   row.info.textContent=uploaded[kind]?tr("theme.studio.customArtwork","Personnalisée · stockée dans /config"):tr("theme.studio.defaultArtwork","Illustration d’origine");
   }
  }
  async function refreshStatus(){
@@ -139,7 +141,7 @@ export function mountThemeStudio(){
    if(!reads.current(ticket)||busy)return;
    uploaded=data.assets&&typeof data.assets==='object'?data.assets:{};
    refreshPreviews();
-  }catch{if(reads.current(ticket)&&!busy)status.textContent='Impossible de vérifier les images personnalisées. Vérifie ta session.';}
+  }catch{if(reads.current(ticket)&&!busy)status.textContent=tr("theme.studio.checkFailed","Impossible de vérifier les images personnalisées. Vérifie ta session.");}
  }
  function fileSupported(file,kind){
   const supported=['image/png','image/jpeg','image/webp'];
@@ -149,12 +151,12 @@ export function mountThemeStudio(){
  }
  async function uploadFile(kind,file,picker){
   if(!fileSupported(file,kind)){
-   status.textContent='Format non accepté : PNG, JPG, WebP (ICO pour favicon), 8 Mio maximum.';
+   status.textContent=tr("theme.studio.fileInvalid","Format non accepté : PNG, JPG, WebP (ICO pour favicon), 8 Mio maximum.");
    picker.value='';return;
   }
-  if(busy){status.textContent='Une modification est déjà en cours.';picker.value='';return;}
+  if(busy){status.textContent=tr("theme.studio.busy","Une modification est déjà en cours.");picker.value='';return;}
   busy=true;reads.invalidate();
-  status.textContent='Enregistrement de '+kind+'…';
+  status.textContent=tr('theme-studio.savingAsset',"Enregistrement de {kind}…",{kind});
   try{
    const response=await apiFetch('/api/theme/assets/'+kind,{
     method:'POST',credentials:'same-origin',
@@ -162,23 +164,23 @@ export function mountThemeStudio(){
    });
    if(!response.ok)throw Error('Enregistrement refusé (HTTP '+response.status+').');
    uploaded[kind]=true;refreshPreviews();
-   status.textContent='Illustration enregistrée durablement dans /config.';
-  }catch(err){status.textContent=err.message||'Impossible de téléverser le fichier.';}
+   status.textContent=tr("theme.studio.saved","Illustration enregistrée durablement dans /config.");
+  }catch(err){status.textContent=err.message||tr("theme.studio.uploadFailed","Impossible de téléverser le fichier.");}
   finally{busy=false;picker.value='';}
  }
  for(const asset of ARTWORK){
   const row=document.createElement('div');row.className='theme-asset';
   const label=document.createElement('label');
-  const title=document.createElement('strong');title.textContent=asset.name;
-  const hint=document.createElement('small');hint.textContent='Conseillé : '+asset.size;
+  const title=document.createElement('strong');title.textContent=tr('theme.studio.asset.'+asset.id,asset.name);
+  const hint=document.createElement('small');hint.textContent=tr('theme-studio.recommendedSize',"Conseillé : {size}",{size:asset.size});
   const picker=document.createElement('input');picker.type='file';
   picker.accept=asset.id==='favicon'?'image/png,image/webp,image/x-icon,.ico':'image/png,image/jpeg,image/webp';
-  picker.setAttribute('aria-label','Importer '+asset.name);
+  picker.setAttribute('aria-label','Importer '+title.textContent);
   label.append(title,hint,picker);
-  const preview=document.createElement('img');preview.alt='Aperçu : '+asset.name;preview.loading='lazy';
-  const reset=document.createElement('button');reset.type='button';reset.textContent='Restaurer';
+  const preview=document.createElement('img');preview.alt='Aperçu : '+title.textContent;preview.loading='lazy';
+  const reset=document.createElement('button');reset.type='button';reset.textContent=tr("theme.studio.restore","Restaurer");
   reset.disabled=true;
-  const info=document.createElement('small');info.textContent='Illustration d’origine';
+  const info=document.createElement('small');info.textContent=tr("theme.studio.defaultArtwork","Illustration d’origine");
   picker.addEventListener('change',()=>{const file=picker.files?.[0];if(file)void uploadFile(asset.id,file,picker);});
   row.addEventListener('dragover',event=>event.preventDefault());
   row.addEventListener('drop',event=>{
@@ -193,13 +195,25 @@ export function mountThemeStudio(){
     const response=await apiFetch('/api/theme/assets/'+asset.id,{method:'DELETE',credentials:'same-origin'});
     if(!response.ok)throw Error('Restauration refusée (HTTP '+response.status+').');
     uploaded[asset.id]=false;refreshPreviews();
-    status.textContent='Illustration d’origine restaurée.';
-   }catch(err){status.textContent=err.message||'Impossible de restaurer cette image.';}
+    status.textContent=tr("theme.studio.restored","Illustration d’origine restaurée.");
+   }catch(err){status.textContent=err.message||tr("theme.studio.restoreFailed","Impossible de restaurer cette image.");}
    finally{busy=false;}
   });
   row.append(label,preview,info,reset);
-  artwork.append(row);rows.set(asset.id,{preview,reset,info});
+  artwork.append(row);rows.set(asset.id,{preview,reset,info,title});
  }
+ document.addEventListener('vision:language',()=>{
+  render();
+  presetLabels.get('custom').textContent=tr('theme.studio.customPalette','Personnalisé');
+  for(const asset of ARTWORK){
+   const {title,info,reset}=rows.get(asset.id);
+   title.textContent=tr('theme.studio.asset.'+asset.id,asset.name);
+   info.textContent=uploaded[asset.id]
+    ?tr('theme.studio.customArtwork','Personnalisée · stockée dans /config')
+    :tr('theme.studio.defaultArtwork','Illustration d’origine');
+   reset.textContent=tr('theme.studio.restore','Restaurer');
+  }
+ });
  if(location.hash==='#options')void refreshStatus();
  window.addEventListener('hashchange',()=>{
   if(location.hash==='#options'&&!document.body.classList.contains('auth-gate'))void refreshStatus();

@@ -50,7 +50,8 @@ test('stale Lidarr validation cannot re-enable add after profile changes or dial
   throw Error('Unexpected request: '+url);
  };
  try{
-  const moduleSource=source.replace(
+  const i18nUrl=require('node:url').pathToFileURL(path.resolve(__dirname,'../src/web/js/i18n.js')).href;
+  const moduleSource=source.replace("'./i18n.js'",JSON.stringify(i18nUrl)).replace(
    "import { apiFetch } from '../api.js';",
    'const apiFetch=globalThis.__lidarrTestApiFetch;'
   );

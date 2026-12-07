@@ -1,3 +1,4 @@
+import {translate as tr,currentLocale} from './i18n.js';
 import { apiFetch } from '../api.js';
 import { setRefreshLoading } from './dom.js';
 
@@ -14,14 +15,14 @@ const GROUPS = [
 
 export function formatTdarrNumber(value, decimals = 1) {
  return typeof value === 'number' && Number.isFinite(value)
-  ? value.toLocaleString('fr-FR',{maximumFractionDigits:decimals}) : 'Indisponible';
+  ? value.toLocaleString(currentLocale(),{maximumFractionDigits:decimals}) : 'Indisponible';
 }
 
 export function formatTdarrMetric(metric) {
  if (!metric || metric.status !== 'ok' || !Number.isFinite(metric.value)) return 'Indisponible';
  const unit = String(metric.unit || '').trim();
  const value = metric.value;
- const terabytes = n => n.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2}) + ' To';
+ const terabytes = n => n.toLocaleString(currentLocale(),{minimumFractionDigits:2,maximumFractionDigits:2}) + ' To';
  if (unit === 'bytes' || unit === 'B') {
   if (value >= 1e12) return terabytes(value / 1e12);
   if (value >= 1e9) return formatTdarrNumber(value / 1e9, 2) + ' Go';
@@ -83,7 +84,7 @@ export function createTdarr(isAuthenticated) {
   if(data.diagnostics?.pieEntries > 0) {
    const section=document.createElement('section'),heading=document.createElement('h4');
    section.className='tdarr-group';
-   heading.textContent='Répartition';
+   heading.textContent=tr('interface.feedback.distribution',"Répartition");
    section.append(heading,metricRow('Catégories disponibles',formatTdarrNumber(data.diagnostics.pieEntries,0)));
    container.append(section);
   }
@@ -93,7 +94,7 @@ export function createTdarr(isAuthenticated) {
   const g = generation, request = ++refreshGeneration;
   const active = () => current(g) && request === refreshGeneration;
   setRefreshLoading(el('tdarr-refresh'),true);
-  el('tdarr-status').textContent = 'Chargement…';
+  el('tdarr-status').textContent = tr('monitoring.loading',"Chargement…");
   try {
    const names=['server','nodes','statistics','readiness','resources','diagnostics'];
    const results=await Promise.allSettled(names.map(name=>read('/api/tdarr/'+name)));
@@ -102,10 +103,10 @@ export function createTdarr(isAuthenticated) {
    const data={server:resolved.server,nodes:resolved.nodes,ready:resolved.readiness,
     resources:resolved.resources,diagnostics:resolved.diagnostics,
     metrics:Array.isArray(resolved.statistics)?resolved.statistics:[]};
-   el('tdarr-status').textContent = resolved.server?.version ? 'Tdarr connecté · v'+resolved.server.version : 'Serveur indisponible';
+   el('tdarr-status').textContent = resolved.server?.version ? tr("integration.feedback.version","Connexion à {service} réussie · v{version}",{service:'Tdarr',version:resolved.server.version}) : 'Serveur indisponible';
    render(data);
   } catch {
-   if(active()) el('tdarr-status').textContent = 'Supervision Tdarr indisponible.';
+   if(active()) el('tdarr-status').textContent = tr('interface.feedback.tdarrUnavailable',"Supervision Tdarr indisponible.");
   } finally { if (active()) setRefreshLoading(el('tdarr-refresh'),false); }
  }
  async function loadTdarrSettingsStatus() {
@@ -115,13 +116,13 @@ export function createTdarr(isAuthenticated) {
    const data = await read('/api/settings/tdarr');
    if (!current(g) || request !== settingsRequest) return;
    el('tdarr-url').value = data.url || '';
-   el('tdarr-feedback').textContent = data.configured ? 'Tdarr configuré. Clé chiffrée.' : 'Tdarr non configuré.';
-  } catch { if (current(g) && request === settingsRequest) el('tdarr-feedback').textContent = 'Configuration indisponible.'; }
+   el('tdarr-feedback').textContent = data.configured ? tr("integration.feedback.keyConfigured","{service} configuré. Clé conservée côté serveur.",{service:'Tdarr'}) : tr("integration.unconfigured.tdarr","Tdarr non configuré.");
+  } catch { if (current(g) && request === settingsRequest) el('tdarr-feedback').textContent = tr("integration.feedback.configUnavailable","Configuration de {service} indisponible",{service:'Tdarr'}); }
  }
  async function submit(save) {
   if (!isAuthenticated() || el('tdarr-save').disabled) return;
   const g = generation, url = el('tdarr-url').value.trim(), api_key = el('tdarr-api').value.trim();
-  if (!url || !api_key) { el('tdarr-feedback').textContent = 'Renseigne l’adresse et la clé API.'; return; }
+  if (!url || !api_key) { el('tdarr-feedback').textContent = tr("integration.feedback.apiRequired","Renseigne l’adresse et la clé API de {service}.",{service:'Tdarr'}); return; }
   ++settingsRequest;
   el('tdarr-api').value = '';
   el('tdarr-test').disabled = el('tdarr-save').disabled = true;
@@ -130,7 +131,7 @@ export function createTdarr(isAuthenticated) {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url,api_key})
    });
    if (!current(g)) return;
-   el('tdarr-feedback').textContent = save ? 'Configuration enregistrée et chiffrée.' : 'Connexion réussie · v' + data.version;
+   el('tdarr-feedback').textContent = save ? tr("integrationSettings.saved","Configuration enregistrée et chiffrée.") : tr("integration.feedback.version","Connexion à {service} réussie · v{version}",{service:'Tdarr',version:data.version});
    if (save) refresh(true);
   } catch (error) { if (current(g)) el('tdarr-feedback').textContent = error.message; }
   finally { if (current(g)) el('tdarr-test').disabled = el('tdarr-save').disabled = false; }

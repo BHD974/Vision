@@ -6,9 +6,12 @@ mod account;
 #[path = "seerr/recent.rs"]
 mod recent;
 pub(crate) use recent::recently_added;
+#[path = "seerr/destinations.rs"]
+mod destinations;
 #[path = "seerr/intent.rs"]
 mod intent;
 pub(crate) use account::account;
+pub(crate) use destinations::list_destinations;
 pub(crate) use intent::{create_request, diagnostic_guards, validate_intent};
 
 use crate::{

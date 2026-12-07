@@ -15,7 +15,7 @@ test('dashboard activates all nine service logos with explicit sources',()=>{
  }
  assert.equal((html.match(/class="dash-service-title"/g)||[]).length,9);
  assert.equal((html.match(/class="dash-service cosmic-service-planned"/g)||[]).length,0);
- assert.match(html,/Seerr<\/strong><\/div><span class="muted" id="dash-service-seerr">/);
+ assert.match(html,/Seerr<\/strong><\/div><span class="muted" id="dash-service-seerr" data-i18n="dashboard.unknownStatus">/);
  assert.equal((html.match(/id="dash-service-seerr"/g)||[]).length,1);
  assert.doesNotMatch(html,/\bonerror=|\bonclick=/i);
 });
@@ -61,9 +61,9 @@ test('service artwork enhancement has a routed module and hides missing PNGs',as
 
 test('enabled service logos have explicit public routes and bundled source files',()=>{
  const html=read('src/dashboard.html');
- const app=read('src/app.rs');
- const handlers=read('src/http/static_assets.rs');
- const services=['radarr','sonarr','prowlarr','plex','quven','tdarr','rdtclient'];
+ const app=read('src/app/media_routes.rs');
+ const handlers=read('src/http/static_assets/logos.rs');
+ const services=['radarr','sonarr','prowlarr','plex','quven','tdarr','rdtclient','whisparr'];
  for(const name of services){
   assert.ok(html.includes('src="/service-logos/'+name+'.png"'),'dashboard artwork for '+name);
   assert.ok(app.includes('get(service_logo_'+name+')'),'public route for '+name);
@@ -71,7 +71,7 @@ test('enabled service logos have explicit public routes and bundled source files
   const bytes=fs.readFileSync(path.resolve(__dirname,'../src/service-logos/'+name+'.png'));
   assert.ok(bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')),'valid PNG for '+name);
  }
- assert.equal([...html.matchAll(/<img[^>]*src="\/service-logos\/[^>]+>/g)].length,19);
+ assert.equal([...html.matchAll(/<img[^>]*src="\/service-logos\/[^>]+>/g)].length,26);
  assert.doesNotMatch(html,/data-src="\/service-logos\//);
  for(const name of ['seerr','gotify','lidarr']){
   assert.ok(app.includes('get(service_logo_'+name+')'));
@@ -79,9 +79,9 @@ test('enabled service logos have explicit public routes and bundled source files
  }
 });
 
-test('configuration headings display eight bundled service logos',()=>{
+test('configuration headings display bundled service logos',()=>{
  const html=read('src/dashboard.html');
- for(const [id,file] of [["vision","radarr"],["sonarr","sonarr"],["prowlarr","prowlarr"],["plex","plex"],["quven","quven"],["tdarr","tdarr"],["gotify","gotify"],["rdt","rdtclient"],["seerr","seerr"],["lidarr","lidarr"]]){
+ for(const [id,file] of [["vision","radarr"],["sonarr","sonarr"],["prowlarr","prowlarr"],["plex","plex"],["quven","quven"],["tdarr","tdarr"],["gotify","gotify"],["rdt","rdtclient"],["seerr","seerr"],["lidarr","lidarr"],["whisparr","whisparr"]]){
   assert.ok(html.includes('<h3 id="'+id+'-settings-title"><img class="settings-service-logo" src="/service-logos/'+file+'.png"'));
  }
 });

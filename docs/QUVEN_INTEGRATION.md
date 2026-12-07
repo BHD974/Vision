@@ -32,8 +32,9 @@ Ne pas promettre un inventaire par média, des identifiants TMDb/TVDb, des assoc
 3. Interface indépendante : état serveur, bibliothèques, statistiques, sessions et historique paginé ; cache par identité/configuration, isolation des erreurs, affiches limitées aux origines autorisées sans transmission de clé.
 4. Tests de routes, sécurité, UI, cas 401/429/304, réponses invalides, pagination, absence de fuite, recette réelle.
 
+Version 0.6.0 Hydra : publication et déploiement rapportés réussis, 19/19 contrôles fonctionnels rapportés le 27 novembre. La migration isolée a été omise par décision utilisateur ; les contrôles historiques exhaustifs et les tests de sécurité approfondis restent non attestés. Ne pas les déclarer réussis.
 
-
+Aucune publication, fusion ou modification de Portainer dans cet incrément sans autorisation explicite.
  
 
 ## Extension 0.7.4 — contrat Quven v1.5.19
@@ -90,7 +91,8 @@ sans couverture et profils corroborés.
 L'inventaire réutilise le client sécurisé SSRF, le cache ETag conditionnel,
 la limitation d'appels et les plafonds de réponse JSON. Un serveur Quven
 antérieur à 1.5.21 peut ne pas exposer `/items` : les autres routes
-demeurent opérationnelles. La compatibilité doit être vérifiée sur un serveur réel.
+demeurent opérationnelles. La recette réelle et la CI de la branche restent
+nécessaires avant toute fusion.
 
 
 ### Media Doctor — premier affichage Quven
@@ -133,7 +135,7 @@ Une contradiction entre identifiants de catalogue pour une même identité nativ
 - Ancien Quven ou API indisponible : dégradation explicite, Plex et Arr utilisables.
 - Gotify : test visuel film/série/anime, format U+3164 inchangé.
 
-
+La recette réelle reste à effectuer après publication explicitement autorisée.
 
 
 ## Quven MCP (0.9.1.1 Beta)

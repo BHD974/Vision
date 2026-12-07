@@ -44,30 +44,50 @@ fn spaced(body: &str) -> String {
         .join("\n\nㅤ\n\n")
 }
 
+#[cfg(test)]
 pub(super) fn message(items: &[RecentItem]) -> (String, String) {
+    localized_message(items, "fr")
+}
+
+fn title(kind: &str, language: &str) -> String {
+    if language == "fr" {
+        return super::arr_classify::message_title(kind).to_owned();
+    }
+    let key = format!("notification.title.{kind}");
+    let value = crate::i18n::translate(language, &key);
+    let value = if value == key {
+        crate::i18n::translate(language, "notification.title.fallback")
+    } else {
+        value
+    };
+    format!("Vision · {value}")
+}
+
+pub(super) fn localized_message(items: &[RecentItem], language: &str) -> (String, String) {
     if let [item] = items {
-        return (
-            super::arr_classify::message_title(&item.kind).to_owned(),
-            spaced(&item.title),
-        );
+        return (title(&item.kind, language), spaced(&item.title));
     }
     if let Some(body) = super::arr_batches::combined(items) {
-        return (
-            super::arr_classify::message_title(&items[0].kind).to_owned(),
-            spaced(&body),
-        );
+        return (title(&items[0].kind, language), spaced(&body));
     }
-    let title = format!("Vision · {} imports", items.len());
+    let noun = match language {
+        "fr" | "en" => "imports",
+        "it" => "importazioni",
+        "de" => "Importe",
+        "es" => "importaciones",
+        _ => "imports",
+    };
+    let heading = format!("Vision · {} {noun}", items.len());
     let message = items
         .iter()
         .map(|item| {
-            let category = super::arr_classify::message_title(&item.kind);
-            let category = category.strip_prefix("Vision · ").unwrap_or(category);
+            let category = title(&item.kind, language);
+            let category = category.strip_prefix("Vision · ").unwrap_or(&category);
             format!("{category} : {}", item.title)
         })
         .collect::<Vec<_>>()
         .join("\n");
-    (title, spaced(&message))
+    (heading, spaced(&message))
 }
 
 #[cfg(test)]

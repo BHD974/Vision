@@ -1,3 +1,4 @@
+import {translate as tr} from './i18n.js';
 let closeActiveReleasePanel=null;
 export function closeReleasePanel(){if(closeActiveReleasePanel)closeActiveReleasePanel();}
 export function openReleasePanel(title){
@@ -7,7 +8,7 @@ export function openReleasePanel(title){
  dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label',title);
  const head=document.createElement('div');head.className='prowlarr-dialog-head';
  const heading=document.createElement('h3');heading.textContent=title;
- const close=document.createElement('button');close.type='button';close.className='prowlarr-dialog-close';close.textContent='Fermer';
+ const close=document.createElement('button');close.type='button';close.className='prowlarr-dialog-close';close.dataset.i18n='common.close';close.textContent=tr('common.close',"Fermer");
  const body=document.createElement('div');body.className='prowlarr-dialog-body';
  const previous=document.activeElement;
  const dismiss=()=>{

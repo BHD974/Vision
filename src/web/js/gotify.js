@@ -1,5 +1,6 @@
 import { apiFetch } from '../api.js';
 import { sendGotifyTest } from './console.js';
+import {translate as tr,currentLocale} from './i18n.js';
 
 export function createGotify(isAuthenticated) {
  const el = id => document.getElementById(id);
@@ -15,7 +16,7 @@ export function createGotify(isAuthenticated) {
  async function request(path, options = {}) {
   const response = await apiFetch(path, {credentials:'same-origin',cache:'no-store',...options});
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || 'Gotify indisponible');
+  if (!response.ok) throw Error(data.error || tr('gotify.error','Gotify indisponible'));
   return data;
  }
  function syncGroup() {
@@ -57,8 +58,8 @@ export function createGotify(isAuthenticated) {
    el('gotify-url').value = data.url || '';
    syncTests();
    el('gotify-feedback').textContent = data.configured
-    ? 'Gotify configuré. Token chiffré ; envois contrôlés par les préférences.'
-    : 'Gotify non configuré. Aucun envoi automatique.';
+    ? tr('gotify.configured','Gotify configuré. Token chiffré ; envois contrôlés par les préférences.')
+    : tr('gotify.unconfigured','Gotify non configuré. Aucun envoi automatique.');
   } catch (error) {
    if (current(g) && revision === settingsRequest) el('gotify-feedback').textContent = error.message;
   }
@@ -70,23 +71,23 @@ export function createGotify(isAuthenticated) {
    const status = await request('/api/gotify/deliveries');
    if (!current(g)) return;
    const names = ['pending','sending','confirmed','failed','uncertain'];
-   const labels = ['En attente','En cours','Confirmées','Échouées','Incertaines'];
+   const labels = names.map(name=>tr('gotify.delivery.'+name,name));
    const counts = names.map((name,i) => labels[i] + ' : ' + Number(status[name] || 0));
    const sources = status.sources || {};
    const ready = Object.entries(sources).filter(([,value]) => value).map(([name]) => name);
-   const baseline = ready.length ? 'Références ARR : ' + ready.join(', ') : 'Premier relevé ARR silencieux';
+   const baseline = ready.length ? tr('gotify.baselineSources','Références ARR : '+ready.join(', '),{sources:ready.join(', ')}) : tr('gotify.baselineQuiet','Premier relevé ARR silencieux');
    el('gotify-delivery-feedback').textContent = baseline + ' · ' + counts.join(' · ');
    const target=el('gotify-collector-sources');
    if(target){
     target.replaceChildren();
     const labels={completed:'Opérationnel',error:'Erreur de collecte',disabled:'Désactivé',unconfigured:'Non configuré',not_started:'En attente',unavailable:'Indisponible'};
-    const date=n=>Number.isFinite(n)&&n>0?new Date(n*1000).toLocaleString('fr-FR'):'—';
+    const date=n=>Number.isFinite(n)&&n>0?new Date(n*1000).toLocaleString(currentLocale()):'—';
     for(const name of ['radarr','sonarr','lidarr']){
      const entry=status.collectorSources?.[name]||{};
      const card=document.createElement('div');card.className='dash-service';
      const title=document.createElement('strong');title.textContent=name[0].toUpperCase()+name.slice(1);
      card.append(title);
-     for(const line of [labels[entry.status]||'État inconnu','Dernière tentative : '+date(entry.lastAttemptUnix),'Dernière réussite : '+date(entry.lastSuccessUnix),'Erreurs consécutives : '+Number(entry.consecutiveErrors||0),entry.lastError?'Dernière erreur : '+entry.lastError:'']){
+     for(const line of [tr('gotify.collector.'+entry.status,labels[entry.status]||tr('gotify.collector.unknown','État inconnu')),tr('gotify.collector.attempt','Dernière tentative : '+date(entry.lastAttemptUnix),{value:date(entry.lastAttemptUnix)}),tr('gotify.collector.success','Dernière réussite : '+date(entry.lastSuccessUnix),{value:date(entry.lastSuccessUnix)}),tr('gotify.collector.errors','Erreurs consécutives : '+Number(entry.consecutiveErrors||0),{count:Number(entry.consecutiveErrors||0).toLocaleString(currentLocale())}),entry.lastError?tr('gotify.collector.lastError','Dernière erreur : '+entry.lastError,{value:entry.lastError}):'']){
       if(!line)continue;
       const p=document.createElement('p');p.className='muted';p.textContent=line;card.append(p);
      }
@@ -116,7 +117,7 @@ export function createGotify(isAuthenticated) {
    if (!Array.from(interval.options||[]).some(option => option.value===String(data.intervalMinutes))) {
     const option=document.createElement('option');
     option.value=String(data.intervalMinutes);
-    option.textContent=data.intervalMinutes+' minutes (préférence conservée)';
+    option.textContent=tr('gotify.intervalRetained',data.intervalMinutes+' minutes (préférence conservée)',{count:data.intervalMinutes});
     option.dataset.gotifyCustom='1';
     interval.append(option);
    }
@@ -125,9 +126,9 @@ export function createGotify(isAuthenticated) {
    syncGroup();
    el('gotify-pref-summary').value = String(data.summaryItems);
    el('gotify-pref-feedback').textContent = data.deliveryEnabled
-    ? 'Notifications automatiques activées pour les ajouts futurs.'
-    : data.enabled ? 'Surveillance active, envois désactivés.'
-    : 'Surveillance désactivée. Aucun envoi automatique.';
+    ? tr('gotify.pref.automatic','Notifications automatiques activées pour les ajouts futurs.')
+    : data.enabled ? tr('gotify.pref.active','Surveillance active, envois désactivés.')
+    : tr('gotify.pref.disabled','Surveillance désactivée. Aucun envoi automatique.');
   } catch (error) {
    if (current(g) && revision === preferencesRequest) el('gotify-pref-feedback').textContent = error.message;
   }
@@ -140,7 +141,7 @@ export function createGotify(isAuthenticated) {
   ++preferencesRequest;
   button.disabled = true;
   if (el('gotify-pref-delivery').checked && !deliveryWasEnabled &&
-      !confirm('Activer les notifications automatiques Gotify pour les nouveaux médias ?')) {
+      !confirm(tr('gotify.pref.confirm','Activer les notifications automatiques Gotify pour les nouveaux médias ?'))) {
    button.disabled = false;
    await loadPreferences();
    return;
@@ -161,7 +162,7 @@ export function createGotify(isAuthenticated) {
      summaryItems:Number(el('gotify-pref-summary').value)
     })
    });
-   if (current(g)) el('gotify-pref-feedback').textContent = 'Préférences enregistrées.';
+   if (current(g)) el('gotify-pref-feedback').textContent = tr('gotify.pref.saved','Préférences enregistrées.');
   } catch (error) {
    if (current(g)) el('gotify-pref-feedback').textContent = error.message;
   } finally {
@@ -174,7 +175,7 @@ export function createGotify(isAuthenticated) {
   const url = el('gotify-url').value.trim();
   const api_key = el('gotify-api').value.trim();
   if (!url || !api_key) {
-   el('gotify-feedback').textContent = 'Renseigne l’adresse et le token d’application Gotify.';
+   el('gotify-feedback').textContent = tr('gotify.missingCredentials','Renseigne l’adresse et le token d’application Gotify.');
    return;
   }
   ++settingsRequest;
@@ -187,8 +188,8 @@ export function createGotify(isAuthenticated) {
    });
    if (!current(g)) return;
    el('gotify-feedback').textContent = save
-    ? 'Configuration enregistrée et chiffrée. Le token sera validé uniquement lors d’un envoi de test.'
-    : 'Serveur Gotify accessible. Le token n’a pas encore été vérifié.';
+    ? tr('gotify.settings.saved','Configuration enregistrée et chiffrée. Le token sera validé uniquement lors d’un envoi de test.')
+    : tr('gotify.settings.reachable','Serveur Gotify accessible. Le token n’a pas encore été vérifié.');
    if (save) configured = true;
   } catch (error) {
    if (current(g)) el('gotify-feedback').textContent = error.message;
@@ -202,18 +203,18 @@ export function createGotify(isAuthenticated) {
  }
  async function sendTest(kind = null) {
   if (!isAuthenticated() || el('gotify-send-test').disabled) return;
-  if (!confirm('Envoyer une notification de test sur Gotify maintenant ?')) return;
+  if (!confirm(tr('gotify.test.confirm','Envoyer une notification de test sur Gotify maintenant ?'))) return;
   const g = generation;
   ++settingsRequest;
   controls.forEach(id => { if(el(id)) el(id).disabled = true; });
-  el('gotify-feedback').textContent = 'Envoi de la notification de test…';
+  el('gotify-feedback').textContent = tr('gotify.test.sending','Envoi de la notification de test…');
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),120000);
   try {
    await sendGotifyTest(kind,controller.signal);
-   if (current(g)) el('gotify-feedback').textContent = 'Notification de test envoyée à Gotify.';
+   if (current(g)) el('gotify-feedback').textContent = tr('gotify.test.sent','Notification de test envoyée à Gotify.');
   } catch (error) {
-   if (current(g)) el('gotify-feedback').textContent = error.name==='AbortError'?'Recherche expirée. Vérifier Gotify avant de réessayer.':error.message;
+   if (current(g)) el('gotify-feedback').textContent = error.name==='AbortError'?tr('gotify.test.timeout','Recherche expirée. Vérifier Gotify avant de réessayer.'):error.message;
   } finally {
    clearTimeout(timer);
    if (current(g)) {
@@ -228,18 +229,18 @@ export function createGotify(isAuthenticated) {
   const g = generation, button = el('gotify-plex-scan');
   if (button.disabled) return;
   button.disabled = true;
-  el('gotify-plex-feedback').textContent = 'Relevé des ajouts Plex…';
+  el('gotify-plex-feedback').textContent = tr('gotify.plex.scanning','Relevé des ajouts Plex…');
   try {
    const data = await request('/api/gotify/plex-scan', {method:'POST'});
    if (!current(g)) return;
    const items = Array.isArray(data.newItems) ? data.newItems : [];
-   const names = items.slice(0, 10).map(x => String(x.title || 'Média'));
-   const extra = items.length > 10 ? ' et ' + (items.length - 10) + ' autre(s)' : '';
+   const names = items.slice(0, 10).map(x => String(x.title || tr('gotify.plex.media','Média')));
+   const extra = items.length > 10 ? tr('gotify.plex.extra',' et '+(items.length-10)+' autre(s)',{count:items.length-10}) : '';
    el('gotify-plex-feedback').textContent = data.baselineCreated
-    ? 'Première analyse mémorisée : ' + data.trackedCount + ' média(s). Aucune notification envoyée.'
+    ? tr('gotify.plex.baseline','Première analyse mémorisée : '+data.trackedCount+' média(s). Aucune notification envoyée.',{count:data.trackedCount})
     : items.length
-     ? items.length + ' nouveauté(s) depuis le dernier relevé : ' + names.join(' · ') + extra + '. Aucun envoi.'
-     : 'Aucun nouvel ajout Plex depuis le dernier relevé. Aucun envoi.';
+     ? tr('gotify.plex.new',items.length+' nouveauté(s) depuis le dernier relevé : '+names.join(' · ')+extra+'. Aucun envoi.',{count:items.length,names:names.join(' · '),extra})
+     : tr('gotify.plex.none','Aucun nouvel ajout Plex depuis le dernier relevé. Aucun envoi.');
   } catch (error) {
    if (current(g)) el('gotify-plex-feedback').textContent = error.message;
   } finally {

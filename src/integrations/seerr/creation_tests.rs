@@ -13,6 +13,8 @@ fn confirmed(account_id: u64) -> RequestIntent {
         media_type: "tv".into(),
         media_id: 42,
         is4k: false,
+        server_id: None,
+        root_folder: None,
         confirmation: Some(Confirmation {
             account_id,
             accepted: true,

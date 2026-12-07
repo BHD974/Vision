@@ -1,3 +1,4 @@
+import {translate as tr} from './i18n.js';
 import { apiFetch } from '../api.js';
 
 export function safeMusicArt(value){
@@ -24,7 +25,7 @@ export function createLidarr(isAuthenticated, setDashboardService) {
  async function read(path,settings={}) {
   const response=await apiFetch(path,{credentials:'same-origin',cache:'no-store',...settings});
   const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw Error(data.error||'Lidarr indisponible');
+  if(!response.ok)throw Error(data.error||tr('lidarr.message.lidarrUnavailable','Lidarr indisponible'));
   return data;
  }
  const post=(path,body)=>read(path,{
@@ -41,7 +42,7 @@ export function createLidarr(isAuthenticated, setDashboardService) {
   optionsReady=false;optionsRevision++;
   for(const name of ['quality','metadata','root']){
    const select=el('lidarr-'+name+'-profile');
-   select.replaceChildren(new Option('Choisir explicitement…',''));
+   select.replaceChildren(new Option(tr('lidarr.message.selectAnOption','Choisir explicitement…'),''));
   }
   el('lidarr-options-status').textContent='';
  }
@@ -72,7 +73,7 @@ export function createLidarr(isAuthenticated, setDashboardService) {
    configured=data.configured===true;
    if(changed)invalidate();
    el('lidarr-url').value=data.url||'';
-   el('lidarr-settings-status').textContent=configured?'Lidarr configuré, clé API conservée côté serveur.':'Lidarr non configuré.';
+   el('lidarr-settings-status').textContent=configured?tr('lidarr.message.lidarrConfiguredApiKeyStoredOnTheServer','Lidarr configuré, clé API conservée côté serveur.'):tr('integration.unconfigured.lidarr','Lidarr non configuré.');
    setDashboardService('lidarr',configured?'Configuré':'Non configuré');
   }catch(error){
    if(valid(token)&&revision===settingsRevision)el('lidarr-settings-status').textContent=error.message;
@@ -81,15 +82,15 @@ export function createLidarr(isAuthenticated, setDashboardService) {
  async function saveSettings(save){
   if(!isAuthenticated()||busy||el('lidarr-save').disabled)return;
   const url=el('lidarr-url').value.trim(),api_key=el('lidarr-api').value.trim();
-  if(!url||!api_key){el('lidarr-settings-status').textContent='Renseigne une adresse et une clé API.';return;}
+  if(!url||!api_key){el('lidarr-settings-status').textContent=tr('interface.feedback.addressKey',"Renseigne une adresse et une clé API.");return;}
   const token=generation,revision=++settingsRevision;
   el('lidarr-api').value='';
   el('lidarr-test').disabled=true;el('lidarr-save').disabled=true;
-  el('lidarr-settings-status').textContent='Vérification Lidarr…';
+  el('lidarr-settings-status').textContent=tr('interface.feedback.checkingLidarr',"Vérification Lidarr…");
   try{
    const data=await post('/api/settings/lidarr'+(save?'':'/test'),{url,api_key});
    if(!valid(token)||revision!==settingsRevision)return;
-   el('lidarr-settings-status').textContent=save&&data.saved?'Lidarr enregistré et chiffré.':'Connexion Lidarr réussie.';
+   el('lidarr-settings-status').textContent=save&&data.saved?tr('lidarr.message.lidarrSettingsSavedAndEncrypted','Lidarr enregistré et chiffré.'):tr('lidarr.message.connectedToLidarr','Connexion Lidarr réussie.');
    if(save&&data.saved){configured=true;setDashboardService('lidarr','Configuré');invalidate();}
   }catch(error){
    if(valid(token)&&revision===settingsRevision)el('lidarr-settings-status').textContent=error.message;
@@ -101,12 +102,12 @@ export function createLidarr(isAuthenticated, setDashboardService) {
  }
  function populateSelect(name,values,description){
   const node=el('lidarr-'+name+'-profile');
-  node.replaceChildren(new Option('Choisir '+description+'…',''));
-  if(!Array.isArray(values))throw Error('Options Lidarr invalides');
+  node.replaceChildren(new Option(tr('lidarr.message.choose','Choisir ')+description+'…',''));
+  if(!Array.isArray(values))throw Error(tr('lidarr.message.invalidLidarrOptions','Options Lidarr invalides'));
   const seen=new Set();
   for(const item of values){
    const id=item?.id,path=name==='root'?item.path:item.name;
-   if(!Number.isSafeInteger(id)||id<=0||typeof path!=='string'||!path.trim()||seen.has(id))throw Error('Options Lidarr ambiguës');
+   if(!Number.isSafeInteger(id)||id<=0||typeof path!=='string'||!path.trim()||seen.has(id))throw Error(tr('lidarr.message.ambiguousLidarrOptions','Options Lidarr ambiguës'));
    seen.add(id);node.add(new Option(path,String(id)));
   }
   node.value='';
@@ -116,15 +117,15 @@ export function createLidarr(isAuthenticated, setDashboardService) {
   if(!isAuthenticated()||!configured)return;
   const token=generation,revision=++optionsRevision;
   const artistId=selected?.foreignArtistId;
-  optionsReady=false;el('lidarr-options-status').textContent='Chargement des profils et dossiers…';
+  optionsReady=false;el('lidarr-options-status').textContent=tr('interface.feedback.profiles',"Chargement des profils et dossiers…");
   try{
    const data=await read('/api/lidarr/options');
    if(!valid(token)||revision!==optionsRevision||!selected||selected.foreignArtistId!==artistId||!el('lidarr-confirm-dialog').open)return;
-   const quality=populateSelect('quality',data.qualityProfiles,'un profil de qualité');
-   const metadata=populateSelect('metadata',data.metadataProfiles,'un profil de métadonnées');
-   const root=populateSelect('root',data.rootFolders,'un dossier racine');
+   const quality=populateSelect('quality',data.qualityProfiles,tr('lidarr.message.aQualityProfile','un profil de qualité'));
+   const metadata=populateSelect('metadata',data.metadataProfiles,tr('lidarr.message.aMetadataProfile','un profil de métadonnées'));
+   const root=populateSelect('root',data.rootFolders,tr('lidarr.message.aRootFolder','un dossier racine'));
    optionsReady=quality&&metadata&&root;
-   el('lidarr-options-status').textContent=optionsReady?'Choisis les trois options, sans valeurs présélectionnées.':'Options Lidarr incomplètes.';
+   el('lidarr-options-status').textContent=optionsReady?tr('lidarr.message.selectAllThreeOptionsNoDefaultsArePreselected','Choisis les trois options, sans valeurs présélectionnées.'):tr('lidarr.message.incompleteLidarrOptions','Options Lidarr incomplètes.');
   }catch(error){
    if(valid(token)&&revision===optionsRevision&&selected?.foreignArtistId===artistId)el('lidarr-options-status').textContent=error.message;
   }
@@ -161,42 +162,42 @@ export function createLidarr(isAuthenticated, setDashboardService) {
     const label=item.matchType==='song'?'Chanson':'Album';
     copy.append(text('small',label+' trouvé via Deezer'));
    }
-   const action=text('button',!verified?'Identité à vérifier':item.alreadyAdded?'Déjà dans Lidarr':'Ajouter l’artiste');
+   const action=text('button',!verified?tr('lidarr.message.verifyIdentity','Identité à vérifier'):item.alreadyAdded?tr('lidarr.message.alreadyInLidarr','Déjà dans Lidarr'):tr('lidarr.message.addArtist','Ajouter l’artiste'));
    action.type='button';action.disabled=!verified||item.alreadyAdded===true;
    action.addEventListener('click',()=>selectArtist(item));
    copy.append(action);card.append(picture,copy);list.append(card);
   }
-  if(!list.childElementCount)list.append(text('p','Aucun artiste correspondant.','muted'));
+  if(!list.childElementCount)list.append(text('p',tr('lidarr.message.noMatchingArtists','Aucun artiste correspondant.'),'muted'));
  }
  async function search(event){
   if(event)event.preventDefault();
   if(!isAuthenticated()||busy)return;
-  if(!configured){el('lidarr-search-status').textContent='Configure d’abord Lidarr dans Paramètres.';return;}
+  if(!configured){el('lidarr-search-status').textContent=tr('interface.feedback.configureLidarr',"Configure d’abord Lidarr dans Paramètres.");return;}
   const query=el('lidarr-query').value.trim(),kind=el('lidarr-kind').value;
   if(!query||!['artist','song','album'].includes(kind))return;
   const token=generation,revision=++searchRevision;
   el('lidarr-search-button').disabled=true;
-  el('lidarr-search-status').textContent='Recherche Lidarr en cours…';
+  el('lidarr-search-status').textContent=tr('interface.feedback.searchLidarr',"Recherche Lidarr en cours…");
   el('lidarr-results').replaceChildren();closePreview();
   try{
    const path='/api/lidarr/artists/search?query='+encodeURIComponent(query)+'&kind='+kind;
    const data=await read(path+'&preview=true');
    if(!valid(token)||revision!==searchRevision)return;
-   if(!Array.isArray(data.results))throw Error('Résultats Lidarr invalides');
+   if(!Array.isArray(data.results))throw Error(tr('lidarr.message.invalidLidarrResults','Résultats Lidarr invalides'));
    renderResults(data.results.slice(0,30));
-   el('lidarr-search-status').textContent=data.results.length+' artiste(s) trouvés · vérification des identités…';
+   el('lidarr-search-status').textContent=data.results.length+tr('lidarr.message.artistsFoundCheckingIdentities',' artiste(s) trouvés · vérification des identités…');
    if(data.cached!==true&&data.results.length){
     try{
      const verified=await read(path);
      if(!valid(token)||revision!==searchRevision)return;
-     if(!Array.isArray(verified.results))throw Error('Identités indisponibles');
+     if(!Array.isArray(verified.results))throw Error(tr('lidarr.message.identitiesUnavailable','Identités indisponibles'));
      renderResults(verified.results.slice(0,30));
-     el('lidarr-search-status').textContent=verified.results.length+' artiste(s) trouvés.';
+     el('lidarr-search-status').textContent=verified.results.length+tr('lidarr.message.artistsFound',' artiste(s) trouvés.');
     }catch{
-     if(valid(token)&&revision===searchRevision)el('lidarr-search-status').textContent='Résultats Deezer disponibles · vérification des identités incomplète.';
+     if(valid(token)&&revision===searchRevision)el('lidarr-search-status').textContent=tr('interface.feedback.deezerPartial',"Résultats Deezer disponibles · vérification des identités incomplète.");
     }
    }else{
-    el('lidarr-search-status').textContent=data.results.length+' artiste(s) trouvés.';
+    el('lidarr-search-status').textContent=data.results.length+tr('lidarr.message.artistsFound',' artiste(s) trouvés.');
    }
   }catch(error){
    if(valid(token)&&revision===searchRevision)el('lidarr-search-status').textContent=error.message;
@@ -216,10 +217,10 @@ export function createLidarr(isAuthenticated, setDashboardService) {
   void loadLidarrOptions();
  }
  function intent(){
-  if(!selected||!optionsReady)throw Error('Sélectionne les profils et le dossier Lidarr.');
+  if(!selected||!optionsReady)throw Error(tr('lidarr.message.selectTheProfilesAndTheLidarrFolder','Sélectionne les profils et le dossier Lidarr.'));
   const id=name=>Number(el('lidarr-'+name+'-profile').value);
   const fields={qualityProfileId:id('quality'),metadataProfileId:id('metadata'),rootFolderId:id('root')};
-  if(Object.values(fields).some(value=>!Number.isSafeInteger(value)||value<=0))throw Error('Tous les choix Lidarr sont obligatoires.');
+  if(Object.values(fields).some(value=>!Number.isSafeInteger(value)||value<=0))throw Error(tr('lidarr.message.selectEveryLidarrOption','Tous les choix Lidarr sont obligatoires.'));
   return {...selected,...fields};
  }
  async function verify(){
@@ -229,13 +230,13 @@ export function createLidarr(isAuthenticated, setDashboardService) {
   preview=null;verifiedRevision=-1;
   el('lidarr-confirm-button').disabled=true;
   busy=true;el('lidarr-confirm-verify').disabled=true;
-  el('lidarr-confirm-status').textContent='Vérification de l’identité et des options…';
+  el('lidarr-confirm-status').textContent=tr('interface.feedback.checkIdentity',"Vérification de l’identité et des options…");
   try{
    const result=await post('/api/lidarr/artists/validate',body);
    if(!valid(token)||revision!==intentRevision||!el('lidarr-confirm-dialog').open)return;
-   if(result.valid!==true||result.foreignArtistId!==body.foreignArtistId||result.artistName!==body.artistName||result.monitorWholeArtist!==true||result.searchForMissingAlbums!==false)throw Error('Confirmation Lidarr incohérente.');
+   if(result.valid!==true||result.foreignArtistId!==body.foreignArtistId||result.artistName!==body.artistName||result.monitorWholeArtist!==true||result.searchForMissingAlbums!==false)throw Error(tr('lidarr.message.inconsistentLidarrConfirmation','Confirmation Lidarr incohérente.'));
    preview=body;verifiedRevision=revision;
-   el('lidarr-confirm-status').textContent='Artiste entier confirmé · dossier '+result.rootFolderPath+' · aucune recherche immédiate.';
+   el('lidarr-confirm-status').textContent=tr('lidarr.artistConfirmed',"Artiste entier confirmé · dossier {folder} · aucune recherche immédiate.",{folder:result.rootFolderPath});
    el('lidarr-confirm-button').disabled=false;
   }catch(error){
    if(valid(token)&&revision===intentRevision&&el('lidarr-confirm-dialog').open){preview=null;verifiedRevision=-1;el('lidarr-confirm-button').disabled=true;el('lidarr-confirm-status').textContent=error.message;}
@@ -246,28 +247,28 @@ export function createLidarr(isAuthenticated, setDashboardService) {
  async function createArtist(){
   if(!isAuthenticated()||busy||!preview||verifiedRevision!==intentRevision||!el('lidarr-confirm-dialog').open)return;
   let next;try{next=intent();}catch(error){el('lidarr-confirm-status').textContent=error.message;return;}
-  if(JSON.stringify(next)!==JSON.stringify(preview)){preview=null;el('lidarr-confirm-button').disabled=true;el('lidarr-confirm-status').textContent='Choix modifiés : relance la vérification.';return;}
+  if(JSON.stringify(next)!==JSON.stringify(preview)){preview=null;el('lidarr-confirm-button').disabled=true;el('lidarr-confirm-status').textContent=tr('interface.feedback.changed',"Choix modifiés : relance la vérification.");return;}
   const token=generation;busy=true;submitting=true;preview=null;verifiedRevision=-1;
   el('lidarr-confirm-cancel').disabled=true;
   el('lidarr-confirm-button').disabled=true;
   el('lidarr-confirm-verify').disabled=true;
-  el('lidarr-confirm-status').textContent='Ajout de l’artiste entier…';
+  el('lidarr-confirm-status').textContent=tr('interface.feedback.wholeArtist',"Ajout de l’artiste entier…");
   try{
    const result=await post('/api/lidarr/artists',{...next,confirmed:true});
    if(!valid(token))return;
-   if(result.added!==true||result.foreignArtistId!==next.foreignArtistId)throw Error('Ajout incertain : vérifie Lidarr.');
+   if(result.added!==true||result.foreignArtistId!==next.foreignArtistId)throw Error(tr('lidarr.message.additionUnconfirmedCheckLidarr','Ajout incertain : vérifie Lidarr.'));
    closePreview();
    invalidate();
-   el('lidarr-search-status').textContent=next.artistName+' ajouté à Lidarr, sans recherche immédiate.';
+   el('lidarr-search-status').textContent=next.artistName+tr('lidarr.message.addedToLidarrWithoutAnImmediateSearch',' ajouté à Lidarr, sans recherche immédiate.');
   }catch(error){
-   if(valid(token))el('lidarr-confirm-status').textContent=error.message+' Vérifie Lidarr avant toute nouvelle tentative.';
+   if(valid(token))el('lidarr-confirm-status').textContent=error.message+tr('lidarr.message.checkLidarrBeforeRetrying',' Vérifie Lidarr avant toute nouvelle tentative.');
   }finally{
    if(valid(token)){busy=false;submitting=false;el('lidarr-confirm-cancel').disabled=false;el('lidarr-confirm-verify').disabled=false;}
   }
  }
  for(const name of ['quality','metadata','root'])el('lidarr-'+name+'-profile').addEventListener('change',()=>{
   intentRevision++;verifiedRevision=-1;preview=null;el('lidarr-confirm-button').disabled=true;
-  el('lidarr-confirm-status').textContent='Vérifie les choix avant de confirmer.';
+  el('lidarr-confirm-status').textContent=tr('interface.feedback.reviewChoices',"Vérifie les choix avant de confirmer.");
  });
  el('lidarr-confirm-dialog').addEventListener('close',()=>{
   intentRevision++;verifiedRevision=-1;

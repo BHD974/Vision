@@ -68,7 +68,7 @@ test('approved favicon is served as a versioned high-resolution ICO',()=>{
 
 test('Seerr starts with unknown connection status until verified',()=>{
  const html=read('src/dashboard.html');
- assert.match(html,/<strong>Seerr<\/strong><\/div><span class="muted" id="dash-service-seerr">État inconnu<\/span>/);
+ assert.match(html,/<strong>Seerr<\/strong><\/div><span class="muted" id="dash-service-seerr" data-i18n="dashboard.unknownStatus">État inconnu<\/span>/);
  assert.ok(html.includes('/service-logos/seerr.png'));
  assert.ok(html.includes('href="#demandes"'));
  assert.ok(html.includes('id="seerr-settings-title"'));
@@ -81,13 +81,15 @@ test('the cosmic motto addresses the actual decision-maker',()=>{
  assert.ok(html.includes('Vision analyse, Jarvis assiste, tu décides.'));
  assert.ok(!html.includes('Tony décide'));
 });
-test('Dashboard version is injected from consistent Cargo metadata',()=>{
+test('Dashboard displays only the numeric version from consistent Cargo metadata',()=>{
  const cargo=read('Cargo.toml'),lock=read('Cargo.lock');
  const version=cargo.match(/^version = "([^"]+)"$/m)?.[1];
  assert.ok(version);
  assert.equal(lock.match(/name = "arr-manager"\s+version = "([^"]+)"/)?.[1],version);
  assert.ok(read('src/dashboard.html').includes('__APP_VERSION__'));
- assert.ok(read('src/http/static_assets.rs').includes('env!("CARGO_PKG_VERSION")'));
+ const assets=read('src/http/static_assets.rs');
+ assert.match(assets,/let version = concat!\(\s*env!\("CARGO_PKG_VERSION_MAJOR"\),\s*"\.",\s*env!\("CARGO_PKG_VERSION_MINOR"\),\s*"\.",\s*env!\("CARGO_PKG_VERSION_PATCH"\),\s*\);/);
+ assert.ok(assets.includes('replace("__APP_VERSION__", version)'));
 });
 
 test('cosmic artwork responses require cache revalidation',()=>{

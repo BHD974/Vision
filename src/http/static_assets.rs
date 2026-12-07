@@ -12,31 +12,10 @@ pub(crate) async fn logo() -> ([(header::HeaderName, &'static str); 2], &'static
         include_bytes!("../logo.png"),
     )
 }
-// Only explicit bundled artwork routes are exposed.
-macro_rules! service_logo_handler {
-    ($name:ident, $file:literal) => {
-        pub(crate) async fn $name() -> ([(header::HeaderName, &'static str); 2], &'static [u8]) {
-            (
-                [
-                    (header::CONTENT_TYPE, "image/png"),
-                    (header::CACHE_CONTROL, "public, max-age=86400"),
-                ],
-                include_bytes!($file),
-            )
-        }
-    };
-}
+#[path = "static_assets/logos.rs"]
+mod logos;
+pub(crate) use logos::*;
 
-service_logo_handler!(service_logo_radarr, "../service-logos/radarr.png");
-service_logo_handler!(service_logo_sonarr, "../service-logos/sonarr.png");
-service_logo_handler!(service_logo_prowlarr, "../service-logos/prowlarr.png");
-service_logo_handler!(service_logo_plex, "../service-logos/plex.png");
-service_logo_handler!(service_logo_quven, "../service-logos/quven.png");
-service_logo_handler!(service_logo_tdarr, "../service-logos/tdarr.png");
-service_logo_handler!(service_logo_rdtclient, "../service-logos/rdtclient.png");
-service_logo_handler!(service_logo_seerr, "../service-logos/seerr.png");
-service_logo_handler!(service_logo_lidarr, "../service-logos/lidarr.png");
-service_logo_handler!(service_logo_gotify, "../service-logos/gotify.png");
 pub(crate) async fn favicon() -> ([(header::HeaderName, &'static str); 2], &'static [u8]) {
     (
         [
@@ -47,19 +26,19 @@ pub(crate) async fn favicon() -> ([(header::HeaderName, &'static str); 2], &'sta
     )
 }
 pub(crate) async fn dashboard() -> ([(header::HeaderName, &'static str); 2], String) {
-    let version = match env!("CARGO_PKG_VERSION") {
-        "0.9.3-beta.3" => "0.9.3.2 Beta".to_owned(),
-        "0.9.1-beta.4" => "0.9.1.3 Beta".to_owned(),
-        other => other
-            .replace("-alpha.", " Alpha ")
-            .replace("-beta.", " Beta "),
-    };
+    let version = concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_PATCH"),
+    );
     (
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        include_str!("../dashboard.html").replace("__APP_VERSION__", &version),
+        include_str!("../dashboard.html").replace("__APP_VERSION__", version),
     )
 }
 pub(crate) async fn dashboard_css() -> ([(header::HeaderName, &'static str); 1], &'static str) {
@@ -169,6 +148,14 @@ pub(crate) async fn quven_module_js() -> ([(header::HeaderName, &'static str); 1
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../web/js/quven.js"),
+    )
+}
+
+pub(crate) async fn jellyfin_module_js() -> ([(header::HeaderName, &'static str); 1], &'static str)
+{
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../web/js/jellyfin.js"),
     )
 }
 
@@ -397,3 +384,7 @@ pub(crate) async fn theme_studio_js() -> ([(header::HeaderName, &'static str); 1
         include_str!("../web/js/theme-studio.js"),
     )
 }
+
+#[path = "static_assets/i18n.rs"]
+mod i18n;
+pub(crate) use i18n::{i18n_catalog, i18n_module_js, language_settings_js};

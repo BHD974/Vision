@@ -1,7 +1,9 @@
 #[path = "diagnostics.rs"]
-mod diagnostics;
+pub(crate) mod diagnostics;
 #[path = "integrations/lidarr.rs"]
 pub(crate) mod lidarr;
+mod media_routes;
+mod ui_preferences;
 use super::*;
 use crate::gateway;
 use crate::http::theme_studio;
@@ -12,9 +14,8 @@ use axum::{
     response::Response,
 };
 
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' https://image.tmdb.org https://artworks.thetvdb.com https://assets.fanart.tv https://cdn-images.dzcdn.net; object-src 'none'; frame-ancestors 'none'; base-uri 'none'";
-
 async fn security_headers(request: Request, next: Next) -> Response {
+    const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' https://image.tmdb.org https://artworks.thetvdb.com https://assets.fanart.tv https://cdn-images.dzcdn.net; object-src 'none'; frame-ancestors 'none'; base-uri 'none'";
     let mut response = next.run(request).await;
     response.headers_mut().insert(
         "content-security-policy",
@@ -71,6 +72,9 @@ fn public_routes() -> Router<Shared> {
         .route("/theme-studio.css", get(theme_studio_css))
         .route("/theme-assets/:kind", get(theme_studio::serve))
         .route("/dashboard.js", get(dashboard_js))
+        .route("/web/js/i18n.js", get(i18n_module_js))
+        .route("/web/js/language-settings.js", get(language_settings_js))
+        .route("/web/i18n/:language", get(i18n_catalog))
         .route("/web/api.js", get(dashboard_api_js))
         .route("/web/js/dashboard.js", get(dashboard_module_js))
         .route("/web/js/seerr.js", get(seerr_module_js))
@@ -93,11 +97,13 @@ fn public_routes() -> Router<Shared> {
             get(quven_improvable_module_js),
         )
         .route("/web/js/plex.js", get(plex_module_js))
+        .route("/web/js/jellyfin.js", get(jellyfin_module_js))
         .route("/web/js/quven.js", get(quven_module_js))
         .route("/web/js/dom.js", get(dom_module_js))
         .route("/web/js/service-artwork.js", get(service_artwork_js))
         .route("/web/js/tdarr.js", get(tdarr_module_js))
         .route("/web/js/gotify.js", get(gotify_module_js))
+        .route("/web/js/portainer.js", get(diagnostics::portainer_js))
         .route("/web/js/approvals.js", get(approvals_module_js))
         .route("/web/js/rdt.js", get(rdt_module_js))
         .route("/web/js/downloads.js", get(downloads_module_js))
@@ -136,16 +142,7 @@ fn public_routes() -> Router<Shared> {
         .route("/web/js/sonarr-analysis.js", get(sonarr_analysis_js))
         .route("/health", get(health))
         .route("/logo.png", get(logo))
-        .route("/service-logos/radarr.png", get(service_logo_radarr))
-        .route("/service-logos/sonarr.png", get(service_logo_sonarr))
-        .route("/service-logos/prowlarr.png", get(service_logo_prowlarr))
-        .route("/service-logos/plex.png", get(service_logo_plex))
-        .route("/service-logos/quven.png", get(service_logo_quven))
-        .route("/service-logos/tdarr.png", get(service_logo_tdarr))
-        .route("/service-logos/rdtclient.png", get(service_logo_rdtclient))
-        .route("/service-logos/seerr.png", get(service_logo_seerr))
-        .route("/service-logos/lidarr.png", get(service_logo_lidarr))
-        .route("/service-logos/gotify.png", get(service_logo_gotify))
+        .merge(media_routes::service_logos())
         .route("/favicon.ico", get(favicon))
         .route("/api/account/status", get(account_status))
         .route("/api/account/register", post(register))
@@ -153,7 +150,6 @@ fn public_routes() -> Router<Shared> {
         .route("/api/account/reset", post(reset_password))
         .route_layer(middleware::from_fn(check_origin))
 }
-
 fn protected_routes(config: Shared) -> Router<Shared> {
     Router::new()
         .route(
@@ -173,6 +169,7 @@ fn protected_routes(config: Shared) -> Router<Shared> {
             get(gateway::admin::activity),
         )
         .merge(diagnostics::routes())
+        .merge(ui_preferences::routes())
         .route("/api/approvals", get(gateway::approvals::list))
         .route(
             "/api/approvals/:id/decision",
@@ -214,6 +211,7 @@ fn protected_routes(config: Shared) -> Router<Shared> {
         .route("/api/seerr/media/:kind/:id", get(seerr::details))
         .route("/api/seerr/requests", get(seerr::requests))
         .route("/api/seerr/account", get(seerr::account))
+        .route("/api/seerr/destinations", get(seerr::list_destinations))
         .route("/api/seerr/request/validate", post(seerr::validate_intent))
         .route("/api/seerr/request", post(seerr::create_request))
         .route("/api/gotify/test-message", post(gotify::send_test))
@@ -256,20 +254,9 @@ fn protected_routes(config: Shared) -> Router<Shared> {
             "/api/quven/improvable/:library/:reason/:page",
             get(quven::improvable::list),
         )
-        .route("/api/plex/children/:id/:offset", get(plex::children))
-        .route(
-            "/api/plex/matches/:section/:offset",
-            get(plex::match_inventory),
-        )
-        .route("/api/plex/statistics", get(plex::statistics))
-        .route("/api/plex/retention", post(plex::save_retention))
-        .route("/api/plex/history/:offset", get(plex::playback_history))
-        .route("/api/plex/poster/:id", get(plex::poster))
-        .route(
-            "/api/plex/libraries/:section/:offset",
-            get(plex::library_inventory),
-        )
+        .merge(media_routes::routes())
         .route("/api/monitoring/samples", get(monitoring::samples))
+        .route("/api/monitoring/analytics", get(monitoring::analytics))
         .route(
             "/api/predictive/summary",
             get(monitoring::predictive_summary),
@@ -278,11 +265,6 @@ fn protected_routes(config: Shared) -> Router<Shared> {
             "/api/monitoring/history/:source",
             get(monitoring::archived_history),
         )
-        .route("/api/plex/sessions", get(plex::active_sessions))
-        .route("/api/plex/overview", get(plex::overview))
-        .route("/api/plex/recently-added", get(plex::recently_added))
-        .route("/api/settings/plex", get(plex::status).post(plex::save))
-        .route("/api/settings/plex/test", post(plex::test))
         .route(
             "/api/sonarr/objectives",
             get(get_sonarr_objectives).post(save_sonarr_objectives),

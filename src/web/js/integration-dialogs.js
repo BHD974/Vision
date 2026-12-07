@@ -1,3 +1,4 @@
+import {translate as tr} from './i18n.js';
 /** Turn an existing integration details panel into an accessible modal editor. */
 export function mountIntegrationDialogs(root=document){
  const dialogs=[];
@@ -7,19 +8,15 @@ export function mountIntegrationDialogs(root=document){
   const summary=panel.querySelector('summary');
   if(!content||!summary)continue;
   const sourceHeading=summary.querySelector('h3');
-  const headingText=sourceHeading?.textContent?.trim()||'Configuration';
   const dialog=document.createElement('dialog');
   dialog.className='integration-dialog';
   dialog.id=(sourceHeading?.id||`integration-${dialogs.length+1}`)+'-dialog';
   const heading=document.createElement('h3');
   heading.id=dialog.id+'-title';
-  heading.textContent=headingText;
   dialog.setAttribute('aria-labelledby',heading.id);
   const close=document.createElement('button');
   close.type='button';
-  close.textContent='Fermer';
   close.className='integration-dialog-close';
-  close.setAttribute('aria-label','Fermer : '+headingText);
   close.addEventListener('click',()=>dialog.close());
   dialog.addEventListener('click',event=>{
    if(event.target!==dialog)return;
@@ -30,9 +27,7 @@ export function mountIntegrationDialogs(root=document){
   });
   const edit=document.createElement('button');
   edit.type='button';
-  edit.textContent='Configurer';
   edit.className='integration-edit';
-  edit.setAttribute('aria-label','Configurer : '+headingText);
   edit.setAttribute('aria-haspopup','dialog');
   edit.setAttribute('aria-controls',dialog.id);
   dialog.addEventListener('close',()=>{
@@ -51,6 +46,16 @@ export function mountIntegrationDialogs(root=document){
   card.append(cardHeading,edit);
   panel.replaceWith(card);
   card.after(dialog);
+  function updateLabels(){
+   const headingText=sourceHeading?.textContent?.trim()||tr('common.configure','Configurer');
+   heading.textContent=headingText;
+   edit.textContent=tr('common.configure','Configurer');
+   close.textContent=tr('common.close','Fermer');
+   edit.setAttribute('aria-label',edit.textContent+' · '+headingText);
+   close.setAttribute('aria-label',close.textContent+' · '+headingText);
+  }
+  updateLabels();
+  document.addEventListener('vision:language',updateLabels);
   dialogs.push(dialog);
   edit.addEventListener('click',()=>{
    for(const other of dialogs)if(other!==dialog&&other.open){

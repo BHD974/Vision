@@ -1,10 +1,10 @@
-# J.A.R.V.I.S. Gateway — ArrManager 0.8.0 Alpha
+# J.A.R.V.I.S. Gateway — Vision 0.8.0 Alpha
 
-The Gateway exposes **read-only**, versioned endpoints to independent assistants (Windows, Linux, local or hosted). It is **disabled by default** and runs no model, chatbot, MCP server, agent, or autonomous workflow. No paid token billing is needed by ArrManager. An external assistant may have its own costs or connectivity requirements.
+The Gateway exposes **read-only**, versioned endpoints to independent assistants (Windows, Linux, local or hosted). It is **disabled by default** and runs no model, chatbot, MCP server, agent, or autonomous workflow. No paid token billing is needed by Vision. An external assistant may have its own costs or connectivity requirements.
 
 ## Setup
 
-As an authenticated administrator, open **Paramètres → Options → J.A.R.V.I.S. Gateway**, enable the Gateway, and generate an independently revocable key. Give the key only the scopes required by the assistant. The plaintext is displayed once and can be dismissed or is removed on logout; ArrManager persists a SHA-256 digest rather than the plaintext. Revoke a key or disable the Gateway to immediately deny subsequent requests.
+As an authenticated administrator, open **Paramètres → Options → J.A.R.V.I.S. Gateway**, enable the Gateway, and generate an independently revocable key. Give the key only the scopes required by the assistant. The plaintext is displayed once and can be dismissed or is removed on logout; Vision persists a SHA-256 digest rather than the plaintext. Revoke a key or disable the Gateway to immediately deny subsequent requests.
 
 Use the HTTP header **Authorization: Bearer agw_…**. Neither an administrator session cookie nor ARR_MANAGER_ACCESS_TOKEN authenticates to Gateway endpoints. Serve the app behind your existing HTTPS reverse proxy if you access it over a network. Keep the key out of URLs, logs, screenshots and untrusted clients.
 

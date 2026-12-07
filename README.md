@@ -1,4 +1,3 @@
-
 <p align="center">
   <img src="src/logo.png" alt="Vision Logo" width="250">
 </p>
@@ -14,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.0.0-0078D4?style=flat-square">
+  <img src="https://img.shields.io/badge/Version-1.4.0-0078D4?style=flat-square">
   <img src="https://img.shields.io/badge/Rust-Backend-DEA584?style=flat-square&logo=rust">
   <img src="https://img.shields.io/badge/JavaScript-Frontend-F7DF1E?style=flat-square&logo=javascript&logoColor=black">
   <img src="https://img.shields.io/badge/Docker-Supported-2496ED?style=flat-square&logo=docker&logoColor=white">
@@ -71,16 +70,23 @@ Vision is designed for homelab enthusiasts, media server administrators and anyo
 - Movie and TV show management.
 - Music discovery and artist management.
 - Media requests through Seerr.
+- Whisparr integration.
 
 ### Monitoring & Analytics
 
-- Plex and Quven monitoring.
+- Plex, Quven and Jellyfin monitoring.
 - Active playback sessions.
 - Unified media history.
 - Recently added media.
-- Playback statistics and analytics.
+- Interactive playback charts with daily, monthly and yearly views.
 - Tdarr monitoring.
-- RDT-Client monitoring.
+- Unified download monitoring for RDT-Client, qBittorrent and Synology Download Station.
+- Portainer container monitoring.
+
+### Downloads
+
+- View supported download clients in one module.
+- Add direct links to Synology Download Station and select a configured destination.
 
 ### Discovery Intelligence
 
@@ -110,11 +116,16 @@ Vision is designed for homelab enthusiasts, media server administrators and anyo
 - Customizable appearance.
 - Module visibility management.
 - Persistent user configuration.
+- English, French, Spanish, Italian and German interface languages.
+- English by default on first use; saved language preferences are retained.
 
 ### Notifications
 
 - Gotify integration.
-- Media-related notifications.
+- Radarr and Sonarr notifications with media details and posters.
+- Movie editions read from Radarr filenames (for example, `{edition-IMAX}`).
+- Grouped episode notifications.
+- Separate notification language, following the interface by default.
 - Centralized notification management.
 
 ---
@@ -130,11 +141,16 @@ Vision brings together the following services:
 | [Prowlarr](https://prowlarr.com/) | Indexer management | Supported |
 | [Lidarr](https://lidarr.audio/) | Music management | Supported |
 | [Plex](https://www.plex.tv/) | Media server | Supported |
-| Quven | Media server | Supported |
-| Seerr | Media requests | Supported |
+| [Quven](https://quven.tv/) | Media server | Supported |
+| [Jellyfin](https://jellyfin.org/) | Media server | Supported |
+| [Whisparr](https://whisparr.com/) | Media management | Supported |
+| [Seerr](https://github.com/seerr-team/seerr) | Media requests | Supported |
 | [Tdarr](https://home.tdarr.io/) | Media processing | Supported |
 | [Gotify](https://gotify.net/) | Notifications | Supported |
 | [RDT-Client](https://github.com/rogerfar/rdt-client) | Download monitoring | Supported |
+| [qBittorrent](https://www.qbittorrent.org/) | Downloads | Supported |
+| Synology Download Station | Downloads | Supported |
+| [Portainer](https://www.portainer.io/) | Container monitoring | Supported |
 | [Deezer](https://www.deezer.com/) | Music discovery | Supported |
 
 Vision complements these services rather than replacing them. Downloads, imports, upgrades and media file operations remain the responsibility of the connected applications.
@@ -153,6 +169,14 @@ Docker is the recommended deployment method.
 - Docker Compose or Portainer.
 - A persistent configuration volume.
 - Access to the services you wish to integrate.
+
+The public Docker image is `ghcr.io/bhd974/vision:latest`.
+
+Set `ARR_MANAGER_ACCESS_TOKEN` in your `.env` file before starting the supplied Compose stack:
+
+```bash
+docker compose up -d
+```
 
 Follow the installation guide for deployment and configuration instructions.
 
@@ -182,7 +206,8 @@ Follow the installation guide for deployment and configuration instructions.
 | [J.A.R.V.I.S. Gateway](docs/JARVIS_GATEWAY.md) | Gateway architecture |
 | [Human Approval Center](docs/HUMAN_APPROVAL_MCP.md) | Approval and permission controls |
 | [Theme Studio](docs/theme-studio.md) | Interface customization |
-| [Verification Checklist](docs/RECETTE_1.0.0.md) | Release verification |
+| [Languages](docs/i18n.md) | Interface and notification languages |
+| [Changelog](CHANGELOG.md) | Release changes |
 
 ---
 
@@ -241,7 +266,7 @@ The application listens on port `8080`.
 | Web interface | http://127.0.0.1:8080 |
 | Health check | http://127.0.0.1:8080/health |
 
-For local Docker development, use an untracked `.env` file and a dedicated persistent configuration volume.
+For local Docker development, build the image from the Dockerfile and use an untracked `.env` file and a dedicated persistent configuration volume.
 
 **Never use your production configuration directory for development or testing.**
 

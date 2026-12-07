@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn plex_settings_reject_invalid_tokens_and_urls() {
         let valid = RadarrSettings {
-            url: "http://192.168.1.20:32400".into(),
+            url: "http://10.123.45.70:32400".into(),
             api_key: "test-token".into(),
         };
         assert!(valid_settings(&valid, NetworkPolicy::Production));
@@ -180,8 +180,8 @@ mod tests {
             ));
         }
         for url in [
-            "http://192.168.1.20:32400/?token=secret",
-            "http://user:pass@192.168.1.20:32400",
+            "http://10.123.45.70:32400/?token=secret",
+            "http://user:pass@10.123.45.70:32400",
             "file:///tmp/test",
         ] {
             assert!(!valid_settings(

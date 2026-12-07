@@ -125,7 +125,7 @@ test('artwork diagnostics are local, bounded and never include media titles',asy
 });
 test('artwork command is read-only and available in console selector',()=>{
  const html=fs.readFileSync('src/dashboard.html','utf8');
- assert.match(html,/<option value="artwork">/);
+ assert.match(html,/<option value="artwork" data-i18n="[^"]+">/);
  assert.match(source,/else if\(command==='artwork'\)result=localArtworkReport\(\)/);
  assert.doesNotMatch(source,/vision-artwork-diagnostic[^\n]*POST/);
 });
@@ -183,7 +183,7 @@ test('aggregate report does not accept a notification-style summary from other e
 
 test('module visibility diagnostic is a local read-only command',()=>{
  const html=fs.readFileSync('src/dashboard.html','utf8');
- assert.ok(html.includes('<option value="modules">'));
+ assert.ok(/<option value="modules" data-i18n="[^"]+">/.test(html));
  assert.match(source,/browserModuleReport\(document,window\)/);
  assert.ok(source.includes("'modules'"));
 });

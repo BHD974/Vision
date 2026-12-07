@@ -1,13 +1,15 @@
 import { apiFetch } from '../api.js';
 import { safePoster } from './dom.js';
+import {translate as tr,currentLocale} from './i18n.js';
 
 const PAGE_SIZE=25;
-const labels={radarr:'Radarr',sonarr:'Sonarr',rdt:'RDT-Client',prowlarr:'Prowlarr'};
+const labels={radarr:'Radarr',sonarr:'Sonarr',whisparr:'Whisparr',rdt:'RDT-Client',qbittorrent:'qBittorrent',transmission:'Transmission',downloadStation:'Download Station',prowlarr:'Prowlarr'};
 const availability={ok:'Disponible',partial:'Données partielles',unconfigured:'Non configuré',unavailable:'Indisponible'};
+const availabilityLabel=value=>Object.hasOwn(availability,value)?tr('downloads.availability.'+value,availability[value]):tr('common.unknown','Inconnu');
 const states={queued:'En file',processing:'Traitement',waiting_for_files:'Attente des fichiers',downloading:'Téléchargement',finished:'Terminé',uploading:'Envoi',error:'Erreur',unknown:'Inconnu',completed:'Terminé',paused:'En pause',warning:'Avertissement',importPending:'Import en attente',importBlocked:'Import bloqué',importing:'Import en cours',downloadFolderImported:'Import confirmé',grabbed:'Release récupérée'};
 const list=value=>Array.isArray(value)?value:[];
 const finite=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
-const stateLabel=value=>states[value]||value||'Inconnu';
+const stateLabel=value=>Object.hasOwn(states,value)?tr('downloads.state.'+value,states[value]):value||tr('common.unknown','Inconnu');
 export function queueProgress(item){
  return finite(item.size)&&item.size>0&&finite(item.sizeleft)&&item.sizeleft<=item.size?100*(item.size-item.sizeleft)/item.size:null;
 }
@@ -15,7 +17,7 @@ function bytes(value){
  if(!finite(value))return '—';
  const units=['o','Kio','Mio','Gio','Tio'];let index=0;
  while(value>=1024&&index<units.length-1){value/=1024;index++;}
- return new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format(value)+' '+units[index];
+ return new Intl.NumberFormat(currentLocale(),{maximumFractionDigits:1}).format(value)+' '+units[index];
 }
 export function mediaPoster(row,catalog){
  const items=row.source==='radarr'?catalog.libraryMovies:row.source==='sonarr'?catalog.sonarrSeries:null;
@@ -28,21 +30,40 @@ export function downloadPoster(row,catalog){
  const identities=new Set(associations.map(x=>x.source+':'+x.mediaId));
  return identities.size===1?mediaPoster(associations[0],catalog):null;
 }
+const torrentHash=value=>typeof value==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value)?value.toLowerCase():null;
+const qbitState={
+ downloading:'downloading',forcedDL:'downloading',metaDL:'processing',forcedMetaDL:'processing',
+ uploading:'uploading',forcedUP:'uploading',stalledDL:'waiting_for_files',queuedDL:'queued',
+ queuedUP:'queued',pausedDL:'paused',pausedUP:'paused',stoppedDL:'paused',stoppedUP:'paused',
+ stalledUP:'finished',error:'error',missingFiles:'error'
+};
 export function downloadRows(data,view){
- if(view==='history')return list(data.history).flatMap(group=>list(group.items).map(item=>({source:group.source,mediaId:group.source==='radarr'?item.movieId:item.seriesId,title:item.sourceTitle||'Titre indisponible',detail:item.importConfirmed===true?'Import confirmé':stateLabel(item.eventType),date:item.date,progress:null})));
+ if(view==='history')return list(data.history).flatMap(group=>list(group.items).map(item=>({source:group.source,mediaId:group.source==='radarr'?item.movieId:item.seriesId,title:item.sourceTitle||tr('downloads.unknownTitle','Titre indisponible'),detail:item.importConfirmed===true?'Import confirmé':stateLabel(item.eventType),date:item.date,progress:null})));
  const correlations=list(data.correlations);
  const matched=new Map();
  for(const link of correlations){
   if(link.state==='matched'&&link.torrentId)matched.set(link.source+':'+link.queueId,link.torrentId);
  }
- const groups=new Map();
+ const groups=new Map(),torrentLinks=new Map(),nativeHashes=new Map();
+ const torrentSources=['qbittorrent','transmission'];
+ const torrents=torrentSources.flatMap(source=>list(data[source]?.items).map(item=>({source,item})));
+ for(const {item} of torrents){
+  const hash=torrentHash(item.hash);
+  if(hash)nativeHashes.set(hash,(nativeHashes.get(hash)||0)+1);
+ }
  const rows=[];
- for(const source of ['radarr','sonarr']){
+ for(const source of ['radarr','sonarr','whisparr']){
   for(const item of list(data[source]?.items)){
-   const row={source,episodeId:item.episodeId,rawState:[item.status,item.trackedDownloadState,item.trackedDownloadStatus].join(' '),mediaId:source==='radarr'?item.movieId:item.seriesId,title:item.title||'Titre indisponible',detail:[stateLabel(item.status),item.trackedDownloadState?stateLabel(item.trackedDownloadState):null,item.trackedDownloadStatus?stateLabel(item.trackedDownloadStatus):null].filter(Boolean).join(' · '),queueState:item.status,progress:queueProgress(item),size:item.size,eta:item.timeleft};
+   const row={source,episodeId:item.episodeId,rawState:[item.status,item.trackedDownloadState,item.trackedDownloadStatus].join(' '),mediaId:source==='radarr'?item.movieId:source==='whisparr'?(item.movieId??item.seriesId):item.seriesId,title:item.title||tr('downloads.unknownTitle','Titre indisponible'),detail:[stateLabel(item.status),item.trackedDownloadState?stateLabel(item.trackedDownloadState):null,item.trackedDownloadStatus?stateLabel(item.trackedDownloadStatus):null].filter(Boolean).join(' · '),queueState:item.status,progress:queueProgress(item),size:item.size,eta:item.timeleft};
    const key=matched.get(source+':'+item.id);
    if(key){if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);}
-   else rows.push(row);
+   else{
+    const hash=torrentHash(item.downloadId);
+    if(hash&&nativeHashes.get(hash)===1){
+     if(!torrentLinks.has(hash))torrentLinks.set(hash,[]);
+     torrentLinks.get(hash).push(row);
+    }else rows.push(row);
+   }
   }
  }
  const historical=new Map();
@@ -58,9 +79,27 @@ export function downloadRows(data,view){
  for(const item of list(data.rdt?.items)){
   const linked=groups.get(item.torrentId)||[];
   groups.delete(item.torrentId);
-  rows.push({source:'rdt',transferState:item.state,title:item.title||'Titre indisponible',detail:stateLabel(item.state)+(item.completed?' · transfert local terminé':' · fin locale non confirmée')+(item.manualImportOnly?' · special — import manuel uniquement':''),progress:item.completed===true?100:finite(item.providerProgressPercent)&&item.providerProgressPercent<=100?item.providerProgressPercent:null,localCompleted:item.completed===true,providerProgress:finite(item.providerProgressPercent)&&item.providerProgressPercent<=100?item.providerProgressPercent:null,size:item.sizeBytes,speed:item.providerSpeedBytesPerSecond,category:item.category,posterAssociations:[...(historical.get(item.torrentId)||[]),...list(data.posterAssociations).filter(x=>x.torrentId===item.torrentId).map(x=>({source:x.source,mediaId:x.mediaId}))],linked});
+  rows.push({source:'rdt',transferState:item.state,title:item.title||tr('downloads.unknownTitle','Titre indisponible'),detail:stateLabel(item.state)+(item.completed?' · '+tr('downloads.localComplete','transfert local terminé'):' · '+tr('downloads.localUnconfirmed','fin locale non confirmée'))+(item.manualImportOnly?' · '+tr('downloads.manualOnly','special — import manuel uniquement'):''),progress:item.completed===true?100:finite(item.providerProgressPercent)&&item.providerProgressPercent<=100?item.providerProgressPercent:null,localCompleted:item.completed===true,providerProgress:finite(item.providerProgressPercent)&&item.providerProgressPercent<=100?item.providerProgressPercent:null,size:item.sizeBytes,speed:item.providerSpeedBytesPerSecond,category:item.category,posterAssociations:[...(historical.get(item.torrentId)||[]),...list(data.posterAssociations).filter(x=>x.torrentId===item.torrentId).map(x=>({source:x.source,mediaId:x.mediaId}))],linked});
  }
  for(const linked of groups.values())rows.push(...linked);
+ for(const {source,item} of torrents){
+  const hash=torrentHash(item.hash);
+  const transferState=(source==='qbittorrent'?qbitState[item.state]:item.state)||'unknown';
+  const progress=finite(item.progress)&&item.progress<=1?100*item.progress:null;
+  rows.push({source,transferState,title:item.name||tr('downloads.unknownTitle','Titre indisponible'),
+   detail:transferState==='unknown'?item.state||'Inconnu':stateLabel(transferState),
+   progress,localCompleted:progress===100&&transferState!=='error',size:item.size,speed:item.dlspeed,
+   uploadSpeed:item.upspeed,ratio:item.ratio,category:item.category,linked:torrentLinks.get(hash)||[]});
+ }
+ for(const task of list(data.downloadStation?.items)){
+  const state={waiting:'queued',paused:'paused',checking:'processing',extracting:'processing',seeding:'uploading'}[task.status]||task.status;
+  const metric=value=>typeof value==='string'&&/^\d+$/.test(value)?Number(value):value;
+  const size=metric(task.size),transfer=task.additional?.transfer,done=metric(transfer?.size_downloaded);
+  const localCompleted=['finished','seeding'].includes(task.status);
+  rows.push({source:'downloadStation',transferState:state,title:task.title||tr('downloads.unknownTitle','Titre indisponible'),detail:stateLabel(state),
+   progress:localCompleted?100:finite(size)&&size>0&&finite(done)&&done<=size?100*done/size:null,
+   localCompleted,size,speed:metric(transfer?.speed_download),uploadSpeed:metric(transfer?.speed_upload)});
+ }
  return rows;
 }
 export function downloadSummary(data){
@@ -77,67 +116,103 @@ export function downloadSummary(data){
   if([row,...(row.linked||[])].some(x=>/importBlocked|importPending/.test(x.rawState||'')))counts.imports++;
   if(row.source==='rdt'&&finite(row.speed)){providerSpeed+=row.speed;knownSpeed++;}
  }
- return {...counts,providerSpeed:knownSpeed?providerSpeed:null,partial:['radarr','sonarr'].some(x=>!['ok','unconfigured'].includes(data[x]?.availability))||!['ok','unconfigured'].includes(data.rdt?.state)};
+ return {...counts,providerSpeed:knownSpeed?providerSpeed:null,partial:['radarr','sonarr'].some(x=>!['ok','unconfigured'].includes(data[x]?.availability))||!['ok','unconfigured'].includes(data.whisparr?.availability??'unconfigured')||!['ok','unconfigured'].includes(data.rdt?.state)||!['ok','unconfigured'].includes(data.qbittorrent?.state??'unconfigured')||!['ok','unconfigured'].includes(data.downloadStation?.state??'unconfigured')||!['ok','unconfigured'].includes(data.transmission?.state??'unconfigured')};
 }
 export function createDownloads(isAuthenticated,readCatalog=()=>({})){
  const el=id=>document.getElementById('downloads-'+id);
- let data=null,page=0,generation=0,busy=false;
+ let data=null,page=0,generation=0,busy=false,directBusy=false,directGeneration=0;
  const node=(tag,text)=>{const element=document.createElement(tag);element.textContent=text;return element;};
  function render(){
   el('items').replaceChildren();el('sources').replaceChildren();
+  const directPanel=el('direct-form').closest('[data-vision-module="direct-download"]');
+  directPanel.hidden=!isAuthenticated()||!data?.downloadStation||data.downloadStation.state==='unconfigured';
+  const destination=el('direct-destination'),selected=destination.value;
+  destination.replaceChildren(...list(data?.downloadStation?.destinations).map(path=>{
+   const option=node('option',path);option.value=path;return option;
+  }));
+  if(list(data?.downloadStation?.destinations).includes(selected))destination.value=selected;
+  el('direct-submit').disabled=directBusy||!destination.value||!isAuthenticated();
   if(!data||!isAuthenticated()){el('page').textContent='';el('prev').disabled=true;el('next').disabled=true;return;}
-  const view=el('view').value,source=el('source').value,query=el('search').value.trim().toLocaleLowerCase('fr');
-  const sources=view==='history'?list(data.history):['radarr','sonarr','rdt'].map(key=>({source:key,availability:data[key]?.availability||data[key]?.state}));
-  for(const item of sources)el('sources').append(node('span',(labels[item.source]||item.source)+' : '+(availability[item.availability]||'Inconnu')));
+  const view=el('view').value;
+  const configuredSources=(view==='history'?list(data.history):['radarr','sonarr','whisparr','rdt','qbittorrent','transmission','downloadStation'].map(key=>({source:key,availability:data[key]?.availability||data[key]?.state}))).filter(item=>item.availability&&item.availability!=='unconfigured');
+  const sourceSelect=el('source'),previous=sourceSelect.value;
+  sourceSelect.replaceChildren(...[['all',tr('downloads.allSources','Toutes')],...configuredSources.map(item=>[item.source,labels[item.source]||item.source])].map(([value,label])=>{const option=node('option',label);option.value=value;return option;}));
+  if(Array.from(sourceSelect.options).some(option=>option.value===previous))sourceSelect.value=previous;
+  const source=sourceSelect.value,query=el('search').value.trim().toLocaleLowerCase('fr');
+  const sources=configuredSources;
+  for(const item of sources)el('sources').append(node('span',(labels[item.source]||item.source)+' : '+availabilityLabel(item.availability)));
   const rows=downloadRows(data,view).filter(row=>(source==='all'||row.source===source||row.linked?.some(x=>x.source===source))&&[row.title,row.detail,row.category,...(row.linked||[]).map(x=>x.title+' '+x.detail)].join(' ').toLocaleLowerCase('fr').includes(query));
   const pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));page=Math.min(page,pages-1);
   for(const row of rows.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE)){
    const card=node('article','');card.className='download-row';
    const catalog=readCatalog();
    const posters=[downloadPoster(row,catalog)].filter(Boolean);
-   const fallback=()=>{const placeholder=node('span','▧');placeholder.className='download-poster download-poster-fallback';placeholder.title='Affiche indisponible : association ou image absente';placeholder.setAttribute('aria-label','Affiche indisponible');return placeholder;};
-   if(posters.length===1){const img=document.createElement('img');img.className='download-poster';img.src=posters[0];img.alt='Affiche associée';img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>img.replaceWith(fallback()),{once:true});card.append(img);}
+   const fallback=()=>{const placeholder=node('span','▧');placeholder.className='download-poster download-poster-fallback';placeholder.title=tr('downloads.posterMissing','Affiche indisponible : association ou image absente');placeholder.setAttribute('aria-label',tr('downloads.posterLabel','Affiche indisponible'));return placeholder;};
+   if(posters.length===1){const img=document.createElement('img');img.className='download-poster';img.src=posters[0];img.alt=tr('downloads.posterLinked','Affiche associée');img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>img.replaceWith(fallback()),{once:true});card.append(img);}
    if(posters.length!==1)card.append(fallback());
    card.append(node('strong',row.title),node('small',(labels[row.source]||row.source)+' · '+row.detail));
-   if(row.category)card.append(node('small','Catégorie : '+row.category));
-   if(row.date){const date=new Date(row.date);if(Number.isFinite(date.getTime()))card.append(node('small',date.toLocaleString('fr-FR')));}
-   if(row.progress!==null){const progress=document.createElement('progress');progress.max=100;progress.value=row.progress;progress.setAttribute('aria-label',row.localCompleted?'Transfert local terminé':row.source==='rdt'?'Progression fournisseur':'Progression de la file');card.append(progress,node('small',row.progress.toLocaleString('fr-FR',{maximumFractionDigits:1})+' %'+(row.localCompleted?' transfert local':row.source==='rdt'?' fournisseur':'')));}
-   if(finite(row.size))card.append(node('small','Taille : '+bytes(row.size)));
-   if(finite(row.speed))card.append(node('small','Débit fournisseur : '+bytes(row.speed)+'/s'));
-   if(row.eta)card.append(node('small','Temps restant annoncé : '+row.eta));
-   if(row.localCompleted&&row.providerProgress!==null)card.append(node('small','Progression fournisseur : '+row.providerProgress+' %'));
+   if(row.category)card.append(node('small',tr('downloads.category','Catégorie : '+row.category,{value:row.category})));
+   if(row.date){const date=new Date(row.date);if(Number.isFinite(date.getTime()))card.append(node('small',date.toLocaleString(currentLocale())));}
+   if(row.progress!==null){const progress=document.createElement('progress');progress.max=100;progress.value=row.progress;progress.setAttribute('aria-label',row.localCompleted?tr('downloads.progressLocal','Transfert local terminé'):row.source==='rdt'?tr('downloads.progressProvider','Progression fournisseur'):tr('downloads.progressQueue','Progression de la file'));card.append(progress,node('small',row.progress.toLocaleString(currentLocale(),{maximumFractionDigits:1})+' %'+(row.localCompleted?tr('downloads.progressLocalSuffix',' transfert local'):row.source==='rdt'?tr('downloads.progressProviderSuffix',' fournisseur'):'')));}
+   if(finite(row.size))card.append(node('small',tr('downloads.size','Taille : '+bytes(row.size),{value:bytes(row.size)})));
+   if(finite(row.speed))card.append(node('small',tr(row.source==='rdt'?'downloads.providerSpeed':'downloads.speed',(row.source==='rdt'?'Débit fournisseur : ':'Réception : ')+bytes(row.speed)+'/s',{value:bytes(row.speed)})));
+   if(finite(row.uploadSpeed))card.append(node('small',tr('downloads.uploadSpeed','Envoi : '+bytes(row.uploadSpeed)+'/s',{value:bytes(row.uploadSpeed)})));
+   if(finite(row.ratio))card.append(node('small',tr('downloads.ratio','Ratio : '+row.ratio.toLocaleString(currentLocale(),{maximumFractionDigits:2}),{value:row.ratio.toLocaleString(currentLocale(),{maximumFractionDigits:2})})));
+   if(row.eta)card.append(node('small',tr('downloads.eta','Temps restant annoncé : '+row.eta,{value:row.eta})));
+   if(row.localCompleted&&row.providerProgress!==null)card.append(node('small',tr('downloads.providerProgress','Progression fournisseur : '+row.providerProgress+' %',{value:row.providerProgress})));
    if(row.linked?.length){
     const details=node('details','');
     const episodes=new Set(row.linked.filter(x=>x.source==='sonarr'&&Number.isSafeInteger(x.episodeId)&&x.episodeId>0).map(x=>x.episodeId));
-    details.append(node('summary',row.linked.length+' associations ARR'+(episodes.size?' · '+episodes.size+' épisodes':'')));
+    details.append(node('summary',tr('downloads.associations',row.linked.length+' associations ARR',{count:row.linked.length})+(episodes.size?tr('downloads.episodesSuffix',' · '+episodes.size+' épisodes',{count:episodes.size}):'')));
     for(const linked of row.linked)details.append(node('small',labels[linked.source]+' · '+linked.title+' · '+linked.detail));
     if(row.linked.some(x=>/importBlocked|importPending|warning|error/i.test(x.rawState)))details.open=true;
     card.append(details);
    }
    el('items').append(card);
   }
-  if(!rows.length)el('items').append(node('p','Aucun élément correspondant dans les données disponibles.'));
-  el('page').textContent=(page+1)+' / '+pages+' · '+rows.length+' éléments';el('prev').disabled=page===0;el('next').disabled=page>=pages-1;
+  if(!rows.length)el('items').append(node('p',tr('downloads.empty','Aucun élément correspondant dans les données disponibles.')));
+  el('page').textContent=tr('downloads.pagination',(page+1)+' / '+pages+' · '+rows.length+' éléments',{page:page+1,pages,count:rows.length});el('prev').disabled=page===0;el('next').disabled=page>=pages-1;
  }
  async function load(){
   if(!isAuthenticated()||busy)return;
-  const request=++generation;busy=true;el('refresh').disabled=true;el('status').textContent='Chargement…';
+  const request=++generation;busy=true;el('refresh').disabled=true;el('status').textContent=tr('downloads.loading','Chargement…');
   try{
    const response=await apiFetch('/api/downloads/center',{cache:'no-store'});
    if(!response.ok)throw Error('Unavailable');
    const snapshot=await response.json();
    if(request!==generation||!isAuthenticated())return;
    data=snapshot;
-   el('status').textContent='Données actualisées. Historique limité aux 50 événements récents par service.';render();
+   el('status').textContent=tr('downloads.loaded','Données actualisées. Historique limité aux 50 événements récents par service.');render();
   }catch{
    if(request!==generation||!isAuthenticated())return;
-   data=null;el('status').textContent='Centre de téléchargements indisponible.';render();
+   data=null;el('status').textContent=tr('downloads.unavailable','Centre de téléchargements indisponible.');render();
   }finally{if(request===generation){busy=false;el('refresh').disabled=false;}}
  }
- function clearDownloads(){generation++;busy=false;data=null;page=0;el('search').value='';el('status').textContent='En attente de chargement.';el('refresh').disabled=false;render();}
+ function clearDownloads(){generation++;directGeneration++;busy=false;directBusy=false;el('direct-url').value='';el('direct-feedback').textContent='';data=null;page=0;el('search').value='';el('status').textContent=tr('downloads.waiting','En attente de chargement.');el('refresh').disabled=false;render();}
  function loadDownloadsIfVisible(){if(location.hash==='#downloads')load();}
+ document.addEventListener('vision:language',render);
  window.addEventListener('hashchange',loadDownloadsIfVisible);
  el('refresh').addEventListener('click',load);
+ el('direct-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(directBusy||!isAuthenticated())return;
+  const destination=el('direct-destination').value;
+  if(!destination)return;
+  const request=++directGeneration;
+  directBusy=true;el('direct-submit').disabled=true;
+  const url=el('direct-url').value;
+  try{
+   const response=await apiFetch('/api/downloads/direct',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url,destination})});
+   const result=await response.json();
+   if(request!==directGeneration||!isAuthenticated())return;
+   if(!response.ok||result.created!==true)throw Error(result.error||tr('downloads.directRejected','Ajout refusé.'));
+   el('direct-url').value='';
+   el('direct-feedback').textContent=tr('downloads.directAdded','Lien ajouté à Download Station.');
+   void load();
+  }catch(error){
+   if(request===directGeneration&&isAuthenticated())el('direct-feedback').textContent=error.message;
+  }finally{if(request===directGeneration){directBusy=false;render();}}
+ });
  for(const id of ['source','view','search'])el(id).addEventListener(id==='search'?'input':'change',()=>{page=0;render();});
  el('prev').addEventListener('click',()=>{page=Math.max(0,page-1);render();});
  el('next').addEventListener('click',()=>{page++;render();});

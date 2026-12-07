@@ -5,7 +5,7 @@ import { intelligenceModel, qualityObservations, playbackObservations } from '..
 test('unconfigured integrations never appear healthy',()=>{
  const result=intelligenceModel({sources:{radarr:'confirmed'},findings:[],totalFindings:0});
  assert.equal(result.incomplete,true);
- assert.ok(result.coverage.some(s=>s.label==='Quven'&&s.state==='non inspectée'));
+ assert.ok(result.coverage.some(s=>s.label==='Quven'&&s.state==='unknown'));
 });
 test('bounded presentation preserves observations and omissions',()=>{
  const findings=Array.from({length:50},(_,id)=>({code:'radarr_zero_size',confidence:'high',availability:'confirmed',severity:'warning',evidence:[{source:'radarr',nativeId:id+1}]}));
@@ -16,7 +16,7 @@ test('bounded presentation preserves observations and omissions',()=>{
 test('malformed summary never masquerades as healthy',()=>{
  const result=intelligenceModel({sources:null,findings:null,totalFindings:-5,incomplete:null});
  assert.equal(result.incomplete,true);assert.equal(result.total,0);
- assert.ok(result.coverage.every(item=>item.state==='non inspectée'));
+ assert.ok(result.coverage.every(item=>item.state==='unknown'));
 });
 test('a false complete flag cannot hide missing integration evidence',()=>{
  const result=intelligenceModel({sources:{radarr:'confirmed'},findings:[],totalFindings:0,omittedFindings:0,incomplete:false});
@@ -37,8 +37,8 @@ test('an incomplete report keeps bad or partial sources visible',()=>{
   findings:[],totalFindings:0,omittedFindings:0,incomplete:false
  });
  assert.equal(result.incomplete,true);
- assert.ok(result.coverage.some(item=>item.label==='Radarr'&&item.state==='indisponible'));
- assert.ok(result.coverage.some(item=>item.label==='Sonarr'&&item.state==='partielle'));
+ assert.ok(result.coverage.some(item=>item.label==='Radarr'&&item.state==='unavailable'));
+ assert.ok(result.coverage.some(item=>item.label==='Sonarr'&&item.state==='partial'));
 });
 
 test('unknown codes and hostile proof types are omitted',()=>{
@@ -160,7 +160,7 @@ test('quality observations reuse effective goals and distinguish unknown from mi
 
 test('Tdarr coverage remains independent of Radarr AV1 evidence',()=>{
  const report={sources:{radarr:'confirmed',tdarr:'partial'},findings:[{code:'radarr_codec_review_candidate',kind:'opportunity',severity:'information',confidence:'limited',availability:'confirmed',evidence:[{source:'radarr',nativeId:1}]}],totalFindings:1,omittedFindings:0,incomplete:true};
- const model=intelligenceModel(report);assert.equal(model.entries.length,1);assert.equal(model.coverage.find(x=>x.label==='Tdarr').state,'partielle');assert.equal(model.incomplete,true);
+ const model=intelligenceModel(report);assert.equal(model.entries.length,1);assert.equal(model.coverage.find(x=>x.label==='Tdarr').state,'partial');assert.equal(model.incomplete,true);
 });
 
 test('playback observations distinguish unknown modes, stale data and zero sessions',()=>{
@@ -193,5 +193,5 @@ test('quality observations are withheld when Radarr is not verified',()=>{
 test('prototype names are not recognized as integration coverage',()=>{
  const result=intelligenceModel({sources:{radarr:'constructor',sonarr:'__proto__'},findings:[],totalFindings:0,omittedFindings:0,incomplete:false});
  assert.equal(result.incomplete,true);
- assert.ok(result.coverage.every(item=>item.state==='non inspectée'));
+ assert.ok(result.coverage.every(item=>item.state==='unknown'));
 });

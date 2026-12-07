@@ -12,9 +12,19 @@ use std::collections::HashSet;
 mod association;
 #[path = "downloads/correlation.rs"]
 mod correlation;
+#[path = "downloads/download_station.rs"]
+pub(crate) mod download_station;
 #[path = "downloads/history.rs"]
 mod history;
-use correlation::{correlate, Correlation, QueueIdentity, RdtIdentity};
+#[path = "downloads/qbittorrent.rs"]
+pub(crate) mod qbittorrent;
+#[path = "downloads/remote.rs"]
+pub(crate) mod remote;
+#[path = "downloads/transmission.rs"]
+pub(crate) mod transmission;
+#[path = "downloads/whisparr.rs"]
+pub(crate) mod whisparr;
+use correlation::{correlate, correlate_sources, Correlation, QueueIdentity, RdtIdentity};
 
 const PAGE_SIZE: u64 = 100;
 const MAX_PAGES: u64 = 20;
@@ -24,6 +34,7 @@ const MAX_PAGES: u64 = 20;
 enum Source {
     Radarr,
     Sonarr,
+    Whisparr,
 }
 
 #[derive(Serialize)]
@@ -173,11 +184,13 @@ async fn snapshot(c: &Shared, settings: Option<RadarrSettings>, source: Source) 
 pub(crate) async fn queues(State(c): State<Shared>) -> Json<impl Serialize> {
     let radarr = c.settings.read().await.clone();
     let sonarr = c.sonarr.read().await.clone();
-    let (radarr, sonarr) = tokio::join!(
+    let whisparr = c.whisparr.read().await.clone();
+    let (radarr, sonarr, whisparr) = tokio::join!(
         snapshot(&c, radarr, Source::Radarr),
-        snapshot(&c, sonarr, Source::Sonarr)
+        snapshot(&c, sonarr, Source::Sonarr),
+        snapshot(&c, whisparr, Source::Whisparr)
     );
-    Json([radarr, sonarr])
+    Json([radarr, sonarr, whisparr])
 }
 
 #[derive(Serialize)]
@@ -185,7 +198,11 @@ pub(crate) async fn queues(State(c): State<Shared>) -> Json<impl Serialize> {
 struct CenterSnapshot {
     radarr: QueueSnapshot,
     sonarr: QueueSnapshot,
-    rdt: RdtSummary,
+    whisparr: QueueSnapshot,
+    rdt: TransferSummary<crate::rdt::models::TorrentSummary>,
+    qbittorrent: TransferSummary<qbittorrent::Torrent>,
+    transmission: TransferSummary<transmission::Torrent>,
+    download_station: download_station::Snapshot,
     correlations: Vec<Correlation>,
     history: [history::History; 3],
     history_correlations: Vec<Correlation>,
@@ -194,7 +211,7 @@ struct CenterSnapshot {
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
-enum RdtState {
+enum TransferAvailability {
     Ok,
     Unconfigured,
     Unavailable,
@@ -202,29 +219,58 @@ enum RdtState {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RdtSummary {
-    state: RdtState,
-    items: Vec<crate::rdt::models::TorrentSummary>,
+struct TransferSummary<T> {
+    state: TransferAvailability,
+    items: Vec<T>,
+}
+
+impl<T> TransferSummary<T> {
+    fn from_result(result: Result<Option<Vec<T>>, ApiError>) -> Self {
+        let (state, items) = match result {
+            Ok(Some(items)) => (TransferAvailability::Ok, items),
+            Ok(None) => (TransferAvailability::Unconfigured, Vec::new()),
+            Err(_) => (TransferAvailability::Unavailable, Vec::new()),
+        };
+        Self { state, items }
+    }
 }
 
 /// Returns independently available sources and verified queue-to-RDT correlations.
 pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
     let radarr_settings = c.settings.read().await.clone();
     let sonarr_settings = c.sonarr.read().await.clone();
+    let whisparr_settings = c.whisparr.read().await.clone();
     let rdt_settings = c.rdt.read().await.clone();
     let prowlarr_settings = c.prowlarr.read().await.clone();
-    let (radarr, sonarr, rdt, radarr_history, sonarr_history, prowlarr_history) = tokio::join!(
+    let (
+        radarr,
+        sonarr,
+        whisparr,
+        rdt,
+        other_transfers,
+        radarr_history,
+        sonarr_history,
+        prowlarr_history,
+    ) = tokio::join!(
         snapshot(&c, radarr_settings.clone(), Source::Radarr),
         snapshot(&c, sonarr_settings.clone(), Source::Sonarr),
+        snapshot(&c, whisparr_settings, Source::Whisparr),
         crate::rdt::read_summaries(&c, rdt_settings),
+        async {
+            tokio::join!(
+                qbittorrent::read_summaries(&c),
+                transmission::read_summaries(&c),
+                download_station::snapshot(&c)
+            )
+        },
         history::read(&c, radarr_settings, "radarr"),
         history::read(&c, sonarr_settings, "sonarr"),
         history::read(&c, prowlarr_settings, "prowlarr")
     );
     let (rdt_state, rdt_items) = match rdt {
-        Ok(Some(items)) => (RdtState::Ok, items),
-        Ok(None) => (RdtState::Unconfigured, Vec::new()),
-        Err(_) => (RdtState::Unavailable, Vec::new()),
+        Ok(Some(items)) => (TransferAvailability::Ok, items),
+        Ok(None) => (TransferAvailability::Unconfigured, Vec::new()),
+        Err(_) => (TransferAvailability::Unavailable, Vec::new()),
     };
     let rdt_identifiers: Vec<RdtIdentity> = rdt_items
         .iter()
@@ -243,8 +289,15 @@ pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
             })
             .collect::<Vec<_>>()
     };
-    let correlations = if matches!(rdt_state, RdtState::Ok) {
-        correlate(&identity(&radarr), &identity(&sonarr), &rdt_identifiers)
+    let correlations = if matches!(rdt_state, TransferAvailability::Ok) {
+        correlate_sources(
+            &[
+                ("radarr", &identity(&radarr)),
+                ("sonarr", &identity(&sonarr)),
+                ("whisparr", &identity(&whisparr)),
+            ],
+            &rdt_identifiers,
+        )
     } else {
         Vec::new()
     };
@@ -277,7 +330,11 @@ pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
     Json(CenterSnapshot {
         radarr,
         sonarr,
-        rdt: RdtSummary {
+        whisparr,
+        qbittorrent: TransferSummary::from_result(other_transfers.0),
+        transmission: TransferSummary::from_result(other_transfers.1),
+        download_station: other_transfers.2,
+        rdt: TransferSummary {
             state: rdt_state,
             items: rdt_items,
         },

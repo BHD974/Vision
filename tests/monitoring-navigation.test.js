@@ -6,7 +6,7 @@ const {discoverModuleGroups,visibilityAliases,normalizedHiddenModules,hiddenPage
 
 test('archive navigation uses separate filters and rejects unrelated routes',async()=>{
  const {archivePageActive,archiveSourceForPage}=await import('../src/web/js/monitoring.js');
- assert.equal(archivePageActive('#monitoring'),false);
+ assert.equal(archivePageActive('#monitoring'),true);
  assert.equal(archivePageActive('#historique'),true);
  assert.equal(archivePageActive('#dashboard'),false);
  assert.equal(archivePageActive('#historique?other'),false);
@@ -61,7 +61,7 @@ test('migrated local preferences remain hidden and reversible after F5',()=>{
   node('Graphiques historiques','historical-charts'),
   node('Activité récente','recent-activity')
  ];
- const live=[node('Lectures en cours','active-playback')];
+ const live=[node('Lectures en cours','active-playback'),node('Statistiques & Graphiques','analytics-charts')];
  const doc={querySelector(selector){
   for(const [page,nodes] of [['historique',historical],['monitoring',live]]){
    if(selector==='aside .links a.nav[href="#'+page+'"]')return {hidden:false};
@@ -78,6 +78,7 @@ test('migrated local preferences remain hidden and reversible after F5',()=>{
  const legacy=['monitoring:unified-recent','monitoring:historique-de-visionnage-unifie',
   'monitoring:historical-charts','monitoring:activite-recente'];
  assert.deepEqual(normalizedHiddenModules({hidden:legacy},allowed,aliases),expected);
+ assert.deepEqual(normalizedHiddenModules({hidden:['monitoring:analytics-charts']},allowed,aliases),['monitoring:analytics-charts']);
  const hidden=new Set(expected);
  assert.equal(hiddenPageRedirect('#historique',groups,hidden),'#parametres');
  assert.equal(hiddenPageRedirect('#monitoring',groups,hidden),null);
@@ -94,7 +95,7 @@ test('History owns the recent activity refresh task',()=>{
 test('live Monitoring does not poll hidden History archives',()=>{
  const js=fs.readFileSync('src/web/js/monitoring.js','utf8');
  assert.match(js,/timer=setInterval\(\(\)=>\{if\(document.hidden\)return;load\(\);\},30000\)/);
- assert.match(js,/monitoring-source'\)\.addEventListener\('change',render\)/);
+ assert.match(js,/monitoring-source'\)\.addEventListener\('change',\(\)=>\{render\(\);loadHistory\(\);\}\)/);
 });
 
 test('Monitoring prevents overlapping periodic refreshes without caching live data',()=>{

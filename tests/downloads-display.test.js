@@ -53,3 +53,33 @@ test('download artwork requires one verified identity, including persisted assoc
  assert.equal(downloadPoster({source:'rdt',linked:[link],posterAssociations:[{source:'sonarr',mediaId:7}]},catalog),null);
  assert.equal(downloadPoster({source:'rdt',title:'Same title'},catalog),null);
 });
+
+test('qBittorrent shares the download list and merges only unique exact ARR matches',()=>{
+ const hash='ab'.repeat(20);
+ const torrent={hash,name:'Torrent',state:'downloading',progress:0.25,dlspeed:512,upspeed:64,ratio:0.5};
+ const data={qbittorrent:{state:'ok',items:[torrent]},rdt:{items:[{torrentId:'rdt-a'}]},
+  sonarr:{items:[{id:1,seriesId:8,downloadId:hash.toUpperCase()},{id:2,seriesId:9,downloadId:'other'}]}};
+ const rows=downloadRows(data,'active');
+ assert.deepEqual(rows.map(row=>row.source),['sonarr','rdt','qbittorrent']);
+ const transfer=rows.at(-1);
+ assert.equal(transfer.linked[0].mediaId,8);
+ assert.equal(transfer.progress,25);
+ assert.equal(transfer.uploadSpeed,64);
+ assert.equal(transfer.ratio,0.5);
+ data.qbittorrent.items.push({...torrent});
+ assert.equal(downloadRows(data,'active').filter(row=>row.source==='sonarr').length,2);
+});
+
+test('Transmission and Download Station share the existing transfer list',()=>{
+ const hash='ab'.repeat(20);
+ const data={
+  transmission:{items:[{hash,name:'Torrent',state:'downloading',progress:0.25,dlspeed:512}]},
+  sonarr:{items:[{id:1,seriesId:8,downloadId:hash}]},
+  downloadStation:{items:[{title:'Lien',size:'100',status:'downloading',additional:{transfer:{size_downloaded:'50',speed_download:'12'}}}]}
+ };
+ const rows=downloadRows(data,'active');
+ assert.deepEqual(rows.map(row=>row.source),['transmission','downloadStation']);
+ assert.equal(rows[0].linked[0].mediaId,8);
+ assert.equal(rows[1].progress,50);
+ assert.equal(rows[1].speed,12);
+});

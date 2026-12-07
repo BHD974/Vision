@@ -1,3 +1,4 @@
+import {translate as tr} from './i18n.js';
 import {apiFetch} from '../api.js';
 
 export function createDeezer(isAuthenticated){
@@ -9,12 +10,12 @@ export function createDeezer(isAuthenticated){
  async function read(path,settings={}){
   const res=await apiFetch(path,{credentials:'same-origin',cache:'no-store',...settings});
   const data=await res.json().catch(()=>({}));
-  if(!res.ok)throw Error(data.error||'Deezer indisponible');
+  if(!res.ok)throw Error(data.error||tr("deezer.feedback.unavailable","Deezer indisponible"));
   return data;
  }
  function clearDeezerPrivateData(){
   generation++;revision++;busy=false;
-  enabled.checked=true;status.textContent='Connexion Deezer non vérifiée.';
+  enabled.checked=true;status.textContent=tr("integration.deezerUnchecked","Connexion Deezer non vérifiée.");
   buttons.forEach(button=>button.disabled=false);
  }
  async function loadDeezerSettingsStatus(){
@@ -25,8 +26,8 @@ export function createDeezer(isAuthenticated){
    if(!current(token,request))return;
    enabled.checked=data.enabled===true;
    status.textContent=enabled.checked
-    ? 'Deezer activé · aucune clé API requise.'
-    : 'Deezer désactivé · recherche Lidarr/MusicBrainz conservée.';
+    ? tr("deezer.feedback.enabled","Deezer activé · aucune clé API requise.")
+    : tr("deezer.feedback.disabled","Deezer désactivé · recherche Lidarr/MusicBrainz conservée.");
   }catch(error){if(current(token,request))status.textContent=error.message;}
  }
  async function submit(save){
@@ -41,8 +42,8 @@ export function createDeezer(isAuthenticated){
    });
    if(!current(token,request))return;
    status.textContent=save&&result.saved
-    ? (result.enabled?'Deezer activé et enregistré.':'Deezer désactivé et enregistré.')
-    : result.connected?'Connexion Deezer confirmée.':'Réponse Deezer inattendue.';
+    ? (result.enabled?tr("deezer.feedback.enabledSaved","Deezer activé et enregistré."):tr("deezer.feedback.disabledSaved","Deezer désactivé et enregistré."))
+    : result.connected?tr("integration.feedback.connected","Connexion à {service} réussie.",{service:'Deezer'}):tr("deezer.feedback.unexpected","Réponse Deezer inattendue.");
   }catch(error){if(current(token,request))status.textContent=error.message;}
   finally{if(current(token,request)){busy=false;buttons.forEach(button=>button.disabled=false);}}
  }

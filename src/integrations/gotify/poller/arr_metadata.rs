@@ -164,6 +164,7 @@ pub(super) async fn describe(
     event: &HistoryEvent,
     fallback: &str,
     include_artwork: bool,
+    language: &str,
 ) -> String {
     let metadata = official_title(client, source, event).await;
     let mut description: String = metadata
@@ -183,8 +184,16 @@ pub(super) async fn describe(
             description.push_str(&details);
         }
     }
+    let mut edition = None;
     if let Some(file) = arr_media_info::imported_file(client, source, event).await {
-        let fields = arr_media_info::fields(&file);
+        if matches!(source, Source::Radarr) {
+            edition = file["relativePath"]
+                .as_str()
+                .or_else(|| file["path"].as_str())
+                .and_then(movie_edition)
+                .map(str::to_owned);
+        }
+        let fields = arr_media_info::fields(&file, language);
         if !fields.is_empty() {
             let position = description
                 .find("\n𝐆𝐞𝐧𝐫𝐞 : ")
@@ -194,11 +203,106 @@ pub(super) async fn describe(
             description.insert_str(position, &fields);
         }
     }
+    if language != "fr" {
+        description = localize_fields(&description, language);
+    }
     description = safe_markdown_text(&description);
+    if let Some(edition) = edition {
+        insert_edition(&mut description, &edition, language);
+    }
     if let Some((_, Some(url))) = metadata.filter(|_| include_artwork) {
         description.push_str(&format!("\n\n![Affiche]({url})"));
     }
     description
+}
+
+fn insert_edition(description: &mut String, edition: &str, language: &str) {
+    let duration = if language == "fr" {
+        "𝐃𝐮𝐫𝐞́𝐞".to_owned()
+    } else {
+        crate::i18n::translate(language, "notification.field.duration")
+    };
+    let position = description
+        .find(&format!("\n{duration} : "))
+        .map(|start| {
+            description[start + 1..]
+                .find('\n')
+                .map_or(description.len(), |end| start + 1 + end)
+        })
+        .unwrap_or(description.len());
+    let label = if language == "fr" {
+        "𝐄́𝐝𝐢𝐭𝐢𝐨𝐧".to_owned()
+    } else {
+        crate::i18n::translate(language, "notification.movie.edition")
+    };
+    description.insert_str(
+        position,
+        &format!("\n{label} : {}", escape_edition(edition)),
+    );
+}
+
+fn localize_fields(description: &str, language: &str) -> String {
+    description
+        .lines()
+        .map(|line| {
+            let heading = match line {
+                "🍿 𝐅𝐢𝐥𝐦 🎞️" => Some("notification.heading.movie"),
+                "🍿 𝐀𝐧𝐢𝐦𝐞 📺" => Some("notification.heading.anime"),
+                "🍿 𝐒𝐞́𝐫𝐢𝐞 𝐓𝐕 📺" => Some("notification.heading.series"),
+                "✓ Saison terminée et complète" => Some("notification.season.complete"),
+                _ => None,
+            };
+            if let Some(key) = heading {
+                return crate::i18n::translate(language, key);
+            }
+            if let Some((label, value)) = line.split_once(" : ") {
+                let key = match label {
+                    "𝐓𝐢𝐭𝐫𝐞" => "notification.field.title",
+                    "𝐃𝐮𝐫𝐞́𝐞" => "notification.field.duration",
+                    "𝐆𝐞𝐧𝐫𝐞" => "notification.field.genre",
+                    "𝐂𝐨𝐥𝐥𝐞𝐜𝐭𝐢𝐨𝐧" => "notification.field.collection",
+                    "𝐒𝐲𝐧𝐨𝐩𝐬𝐢𝐬" => "notification.field.synopsis",
+                    "𝐒𝐚𝐢𝐬𝐨𝐧" => "notification.field.season",
+                    "𝐄́𝐩𝐢𝐬𝐨𝐝𝐞" => "notification.field.episode",
+                    "𝐑𝐞́𝐬𝐨𝐥𝐮𝐭𝐢𝐨𝐧" => "notification.field.resolution",
+                    "𝐂𝐨𝐝𝐞𝐜" => "notification.field.codec",
+                    "𝐋𝐚𝐧𝐠𝐮𝐞𝐬" => "notification.field.languages",
+                    _ => return line.to_owned(),
+                };
+                return format!("{} : {value}", crate::i18n::translate(language, key));
+            }
+            line.to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn movie_edition(path: &str) -> Option<&str> {
+    let filename = path.rsplit(['/', '\\']).next()?;
+    let marker = "{edition-";
+    let offset = filename.to_ascii_lowercase().find(marker)?;
+    let rest = filename.get(offset + marker.len()..)?;
+    let (value, _) = rest.split_once('}')?;
+    (!value.trim().is_empty() && !value.contains('{') && !value.chars().any(char::is_control))
+        .then_some(value)
+}
+
+fn escape_edition(value: &str) -> String {
+    let mut escaped = String::new();
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            _ => {
+                if ch.is_ascii_punctuation() {
+                    escaped.push('\\');
+                }
+                escaped.push(ch);
+            }
+        }
+    }
+    escaped
 }
 
 // Neutralize markup in remote metadata before appending trusted artwork.
@@ -277,88 +381,5 @@ fn technical_details(event: &HistoryEvent, size: Option<u64>) -> Option<String> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remote_metadata_cannot_insert_markdown_images_or_html() {
-        let input = "![Affiche](https://evil.test/a) <img> &lt;";
-        let safe = safe_markdown_text(input);
-        assert!(!safe.contains("!["));
-        assert!(!safe.contains('<'));
-        assert!(!safe.contains('&'));
-        assert_eq!(safe_markdown_text("Dune (2021)"), "Dune (2021)");
-    }
-
-    #[test]
-    fn technical_metadata_omits_missing_fields() {
-        let event: HistoryEvent = serde_json::from_value(serde_json::json!({
-            "id": 1, "quality": {"quality": {"name": "Bluray-1080p"}},
-            "data": {"size": "2147483648"}
-        }))
-        .unwrap();
-        assert_eq!(
-            technical_details(&event, history_size(&event)).as_deref(),
-            Some("Bluray-1080p · 2.00 Gio")
-        );
-        let empty: HistoryEvent = serde_json::from_value(serde_json::json!({"id": 2})).unwrap();
-        assert_eq!(technical_details(&empty, None), None);
-        assert_eq!(
-            technical_details(&empty, Some(1_073_741_824)).as_deref(),
-            Some("1.00 Gio")
-        );
-    }
-
-    #[test]
-    fn poster_rejects_private_and_tokenized_urls() {
-        for url in [
-            "http://radarr:7878/poster.jpg",
-            "https://image.tmdb.org/t/p/a.jpg?apikey=secret",
-            "https://image.tmdb.org.evil.test/a.jpg",
-        ] {
-            assert_eq!(
-                poster(&[Artwork {
-                    cover_type: "poster".into(),
-                    remote_url: Some(url.into()),
-                }]),
-                None
-            );
-        }
-        let url = "https://image.tmdb.org/t/p/w500/a.jpg";
-        assert_eq!(
-            poster(&[Artwork {
-                cover_type: "poster".into(),
-                remote_url: Some(url.into()),
-            }])
-            .as_deref(),
-            Some(url)
-        );
-    }
-
-    #[test]
-    fn album_metadata_checks_artist_and_formats_year() {
-        let album: Album = serde_json::from_value(serde_json::json!({
-            "id": 2, "artistId": 3, "title": "Thriller",
-            "releaseDate": "1982-11-30T00:00:00Z",
-            "artist": {"id": 3, "artistName": "Michael Jackson"}
-        }))
-        .unwrap();
-        assert_eq!(
-            album_title(&album, 2, 3).as_deref(),
-            Some("Michael Jackson — Thriller (1982)")
-        );
-        assert_eq!(album_title(&album, 2, 4), None);
-    }
-
-    #[test]
-    fn movie_metadata_checks_identity_and_formats_year() {
-        let movie = || Movie {
-            id: 2,
-            title: "Dune".into(),
-            year: Some(2021),
-            images: Vec::new(),
-        };
-        assert_eq!(movie_title(&movie(), 2).as_deref(), Some("Dune (2021)"));
-        assert_eq!(movie_title(&movie(), 3), None);
-    }
-}
+#[path = "arr_metadata_tests.rs"]
+mod tests;

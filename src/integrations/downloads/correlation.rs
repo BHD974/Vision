@@ -49,6 +49,13 @@ pub(super) fn correlate(
     sonarr: &[QueueIdentity],
     rdt: &[RdtIdentity],
 ) -> Vec<Correlation> {
+    correlate_sources(&[("radarr", radarr), ("sonarr", sonarr)], rdt)
+}
+
+pub(super) fn correlate_sources(
+    sources: &[(&'static str, &[QueueIdentity])],
+    rdt: &[RdtIdentity],
+) -> Vec<Correlation> {
     let mut by_hash: HashMap<String, Vec<String>> = HashMap::new();
     for item in rdt {
         if let Some(hash) = item.hash.as_deref().and_then(canonical_hash) {
@@ -59,7 +66,7 @@ pub(super) fn correlate(
         }
     }
     let mut result = Vec::new();
-    for (source, items) in [("radarr", radarr), ("sonarr", sonarr)] {
+    for &(source, items) in sources {
         for item in items {
             let key = item.download_id.as_deref().and_then(canonical_hash);
             let (state, torrent_id) = match key {
@@ -174,6 +181,21 @@ mod tests {
         assert!(data
             .iter()
             .all(|row| row.state == CorrelationState::Matched));
+    }
+
+    #[test]
+    fn whisparr_matches_only_unique_hashes() {
+        let hash = "c".repeat(40);
+        let items = [queue(7, Some(&hash))];
+        let sources = [("whisparr", items.as_slice())];
+        let data = correlate_sources(&sources, &[transfer("rdt", Some(&hash))]);
+        assert_eq!(data[0].source, "whisparr");
+        assert_eq!(data[0].state, CorrelationState::Matched);
+        let data = correlate_sources(
+            &sources,
+            &[transfer("one", Some(&hash)), transfer("two", Some(&hash))],
+        );
+        assert_eq!(data[0].state, CorrelationState::Ambiguous);
     }
 
     #[test]

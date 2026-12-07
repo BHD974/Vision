@@ -7,7 +7,7 @@ test('Gotify preferences use aligned labels and support one-minute checks',()=>{
  const css=fs.readFileSync('src/dashboard.css','utf8');
  assert.match(rust,/const MIN_INTERVAL_MINUTES: u32 = 1;/);
  assert.match(rust,/const DEFAULT_INTERVAL_MINUTES: u32 = 1;/);
- assert.match(html,/value="1">1 minute/);
+ assert.match(html,/value="1" data-i18n="[^"]+">1 minute/);
  assert.match(html,/class="gotify-preference-toggle" for="gotify-pref-enabled"/);
  assert.match(html,/class="gotify-preference-toggle" for="gotify-pref-delivery"/);
  assert.match(html,/class="gotify-preference-toggle" for="gotify-pref-group"/);

@@ -1,3 +1,4 @@
+import {translate,currentLocale} from './i18n.js';
 const POSTER_HOSTS = new Set(['image.tmdb.org', 'artworks.thetvdb.com', 'cdn-images.dzcdn.net']);
 export const HISTORY_VISIBLE = 10;
 // Avoid repeated 404 storms for the same missing Plex thumbnail during this page session.
@@ -41,7 +42,7 @@ export function tmdbArtwork(posterPath) {
   safePoster('https://image.tmdb.org/t/p/w342'+posterPath):null;
 }
 export function safePoster(value) {
- if (typeof value==='string' && /^\/api\/plex\/poster\/[1-9][0-9]*$/.test(value)) return value;
+ if (typeof value==='string' && (/^\/api\/plex\/poster\/[1-9][0-9]*$/.test(value)||/^\/api\/jellyfin\/poster\/[a-fA-F0-9]{32}$/.test(value))) return value;
  try {
   const url = new URL(value);
   return url.protocol === 'https:' && POSTER_HOSTS.has(url.hostname) &&
@@ -105,7 +106,7 @@ export function historyRow(title, detail, poster, subtitle = '', fallback = null
 export function renderHistory(list, toggle, rows, expanded, createRow = row => row) {
  list.replaceChildren(...rows.slice(0, expanded ? rows.length : HISTORY_VISIBLE).map(createRow));
  toggle.hidden = rows.length <= HISTORY_VISIBLE;
- toggle.textContent = expanded ? 'Voir moins' : 'Voir plus';
+ toggle.textContent = expanded ? translate('common.less','Voir moins') : translate('common.seeMore','Voir plus');
  toggle.setAttribute('aria-expanded', String(expanded));
 }
 
@@ -155,8 +156,8 @@ export function rootGroups(roots, items) {
  for (const entry of entries) {
   if (entries.some(other=>other!==entry && other.label===entry.label)) entry.label=entry.key;
  }
- return [{key:null,label:'Tout',count:items.length},...entries,
-  ...(unknown ? [{key:'',label:'Non classés',count:unknown}] : [])];
+ return [{key:null,label:translate('common.everything','Tout'),count:items.length},...entries,
+  ...(unknown ? [{key:'',label:translate('libraries.unclassified','Non classés'),count:unknown}] : [])];
 }
 export function rootMatches(item, selected, groups) {
  if (selected === null) return true;
@@ -167,7 +168,7 @@ export function renderRootTabs(target, groups, selected, change) {
  target.replaceChildren();
  for (const group of groups) {
   const button = document.createElement('button');
-  button.type='button'; button.textContent=group.label+' ('+group.count.toLocaleString('fr-FR')+')';
+  button.type='button'; button.textContent=group.label+' ('+group.count.toLocaleString(currentLocale())+')';
   button.setAttribute('aria-pressed',String(group.key===selected));
   button.addEventListener('click',()=>change(group.key));
   target.append(button);
@@ -176,8 +177,8 @@ export function renderRootTabs(target, groups, selected, change) {
 
 /** Common read-only session projection. Missing provider fields remain null. */
 export function monitoringSession(source, item) {
- if (!item || !['plex','quven'].includes(source)) return null;
- const plex = source === 'plex';
+ if (!item || !['plex','quven','jellyfin'].includes(source)) return null;
+ const plex = source === 'plex' || source === 'jellyfin';
  const number = n => Number.isFinite(n) && n >= 0 ? n : null;
  const duration = number(item.durationSeconds);
  const position = number(item.positionSeconds);
@@ -187,7 +188,7 @@ export function monitoringSession(source, item) {
   Object.hasOwn(quvenModes,item.playbackMethod)?quvenModes[item.playbackMethod]:
   item.playbackMethod == null && item.isTranscoding === true ? 'transcode' :
   item.playbackMethod == null && item.isTranscoding === false ? 'direct_or_stream' : 'unknown';
- return {source,title:item.title || 'Média inconnu',series:plex ? item.series || null : item.seriesTitle || null,
+ return {source,title:item.title || translate('common.unknownMedia','Média inconnu'),series:plex ? item.series || null : item.seriesTitle || null,
   user:plex ? item.user || null : item.viewer?.name || null,player:plex ? (typeof item.player==='string' && /[?\uFFFD]/u.test(item.player) ? item.playerProduct || item.player : item.player || null) : item.device?.name || item.device?.platform || null,
   state:plex ? item.state || null : null,mode,progress:raw === null ? null : Math.min(100,raw),
   poster:safePoster(plex && Number.isSafeInteger(item.posterId) && item.posterId > 0 ? '/api/plex/poster/'+item.posterId : item.posterUrl),
@@ -198,13 +199,13 @@ export function monitoringSession(source, item) {
 export function monitoringHistory(source,item){
  const plex=source==='plex';
  const time=plex?(Number.isFinite(item.viewedAt)&&item.viewedAt>0?item.viewedAt*1000:NaN):Date.parse(item.endedUtc);
- return {source,title:item.title||'Média inconnu',subtitle:plex?item.series||'':item.subtitle||'',
+ return {source,title:item.title||translate('common.unknownMedia','Média inconnu'),subtitle:plex?item.series||'':item.subtitle||'',
   time:Number.isFinite(time)&&Number.isFinite(new Date(time).getTime())?time:null,
   user:plex?item.accountName||item.user||null:item.viewer?.name||null,
   player:plex?null:item.device?.name||item.device?.platform||null,
   mode:plex?null:({DirectPlay:'direct_play',DirectStream:'direct_stream',Transcode:'transcode'})[item.playbackMethod]||null,
   bitrateKbps:plex?null:Number.isFinite(item.bitrateKbps)&&item.bitrateKbps>=0?item.bitrateKbps:null,
-  completion:plex?null:item.watchedToEnd===true?'Terminé':item.watchedToEnd===false?'Non terminé':null,
+  completion:plex?null:item.watchedToEnd===true?translate('history.completed','Terminé'):item.watchedToEnd===false?translate('history.incomplete','Non terminé'):null,
   poster:safePoster(plex&&Number.isSafeInteger(item.posterId)&&item.posterId>0?'/api/plex/poster/'+item.posterId:item.posterUrl),
   musicArtwork:plex?{type:item.type,artist:item.artist,album:item.album}:null};
 }
@@ -262,6 +263,6 @@ export function playbackRing(label,count,total,kind){
  card.append(face,title);return card;
 }
 export function playbackRings(observations){
- const modes={direct_play:'Direct Play',direct_stream:'Direct Stream',transcode:'Transcodage',unknown:'Mode inconnu'};
+ const modes={direct_play:'Direct Play',direct_stream:'Direct Stream',transcode:translate('monitoring.transcode','Transcodage'),unknown:translate('monitoring.unknownMode','Mode inconnu')};
  return Object.entries(modes).map(([key,label])=>playbackRing(label,observations?.modes?.[key]??0,observations?.playing_samples,key));
 }
