@@ -1,0 +1,321 @@
+use crate::{
+    arr_client::{ArrClient, ReadErrors},
+    error,
+    models::{RadarrSettings, Shared},
+    ApiError,
+};
+use axum::{extract::State, http::StatusCode, Json};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+#[path = "downloads/association.rs"]
+mod association;
+#[path = "downloads/correlation.rs"]
+mod correlation;
+#[path = "downloads/history.rs"]
+mod history;
+use correlation::{correlate, Correlation, QueueIdentity, RdtIdentity};
+
+const PAGE_SIZE: u64 = 100;
+const MAX_PAGES: u64 = 20;
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Source {
+    Radarr,
+    Sonarr,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Availability {
+    Ok,
+    Partial,
+    Unconfigured,
+    Unavailable,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueItem {
+    id: u64,
+    title: Option<String>,
+    download_id: Option<String>,
+    movie_id: Option<u64>,
+    series_id: Option<u64>,
+    episode_id: Option<u64>,
+    size: Option<f64>,
+    sizeleft: Option<f64>,
+    status: Option<String>,
+    tracked_download_status: Option<String>,
+    tracked_download_state: Option<String>,
+    timeleft: Option<String>,
+    download_client: Option<String>,
+    #[serde(default)]
+    download_client_id: Option<i64>,
+}
+
+impl QueueItem {
+    fn normalize(&mut self) {
+        self.size = self.size.filter(|v| v.is_finite() && *v >= 0.0);
+        self.sizeleft = self
+            .sizeleft
+            .filter(|v| v.is_finite() && *v >= 0.0 && self.size.is_none_or(|size| *v <= size));
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueuePage {
+    page: u64,
+    total_records: u64,
+    records: Vec<QueueItem>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct QueueSnapshot {
+    source: Source,
+    availability: Availability,
+    total_records: Option<u64>,
+    items: Vec<QueueItem>,
+}
+
+async fn read_queue(
+    c: &Shared,
+    settings: &RadarrSettings,
+    source: Source,
+) -> Result<QueueSnapshot, ApiError> {
+    let client = ArrClient::new(settings, c.network_policy).await?;
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    let mut total = None;
+    let mut consistent = true;
+    for page in 1..=MAX_PAGES {
+        let page_text = page.to_string();
+        let size_text = PAGE_SIZE.to_string();
+        let response: Result<QueuePage, ApiError> = client
+            .get_json_with_text_query(
+                "/api/v3/queue",
+                &[
+                    ("page", &page_text),
+                    ("pageSize", &size_text),
+                    ("sortKey", "id"),
+                    ("sortDirection", "ascending"),
+                ],
+                ReadErrors {
+                    transport: "File de téléchargement inaccessible",
+                    status: "Lecture de la file refusée",
+                    json: "File de téléchargement invalide",
+                },
+            )
+            .await;
+        let data = match response {
+            Ok(data) => data,
+            Err(err) if page == 1 => return Err(err),
+            Err(_) => break,
+        };
+        if data.page != page || data.records.len() as u64 > PAGE_SIZE {
+            return Err(error(StatusCode::BAD_GATEWAY, "Pagination invalide"));
+        }
+        if total.is_some_and(|previous| previous != data.total_records) {
+            consistent = false;
+        }
+        total = Some(data.total_records);
+        let count = data.records.len() as u64;
+        for mut item in data.records {
+            if item.id == 0 || !seen.insert(item.id) {
+                consistent = false;
+                continue;
+            }
+            item.normalize();
+            items.push(item);
+        }
+        if page * PAGE_SIZE >= data.total_records || count < PAGE_SIZE {
+            let complete = consistent && items.len() as u64 == data.total_records;
+            return Ok(QueueSnapshot {
+                source,
+                availability: if complete {
+                    Availability::Ok
+                } else {
+                    Availability::Partial
+                },
+                total_records: if complete { total } else { None },
+                items,
+            });
+        }
+    }
+    Ok(QueueSnapshot {
+        source,
+        availability: Availability::Partial,
+        total_records: None,
+        items,
+    })
+}
+
+async fn snapshot(c: &Shared, settings: Option<RadarrSettings>, source: Source) -> QueueSnapshot {
+    let availability = match settings {
+        Some(settings) => match read_queue(c, &settings, source).await {
+            Ok(result) => return result,
+            Err(_) => Availability::Unavailable,
+        },
+        None => Availability::Unconfigured,
+    };
+    QueueSnapshot {
+        source,
+        availability,
+        total_records: None,
+        items: Vec::new(),
+    }
+}
+
+/// Returns independent read-only queue snapshots for configured ARR services.
+pub(crate) async fn queues(State(c): State<Shared>) -> Json<impl Serialize> {
+    let radarr = c.settings.read().await.clone();
+    let sonarr = c.sonarr.read().await.clone();
+    let (radarr, sonarr) = tokio::join!(
+        snapshot(&c, radarr, Source::Radarr),
+        snapshot(&c, sonarr, Source::Sonarr)
+    );
+    Json([radarr, sonarr])
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CenterSnapshot {
+    radarr: QueueSnapshot,
+    sonarr: QueueSnapshot,
+    rdt: RdtSummary,
+    correlations: Vec<Correlation>,
+    history: [history::History; 3],
+    history_correlations: Vec<Correlation>,
+    poster_associations: Vec<association::Association>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum RdtState {
+    Ok,
+    Unconfigured,
+    Unavailable,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RdtSummary {
+    state: RdtState,
+    items: Vec<crate::rdt::models::TorrentSummary>,
+}
+
+/// Returns independently available sources and verified queue-to-RDT correlations.
+pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
+    let radarr_settings = c.settings.read().await.clone();
+    let sonarr_settings = c.sonarr.read().await.clone();
+    let rdt_settings = c.rdt.read().await.clone();
+    let prowlarr_settings = c.prowlarr.read().await.clone();
+    let (radarr, sonarr, rdt, radarr_history, sonarr_history, prowlarr_history) = tokio::join!(
+        snapshot(&c, radarr_settings.clone(), Source::Radarr),
+        snapshot(&c, sonarr_settings.clone(), Source::Sonarr),
+        crate::rdt::read_summaries(&c, rdt_settings),
+        history::read(&c, radarr_settings, "radarr"),
+        history::read(&c, sonarr_settings, "sonarr"),
+        history::read(&c, prowlarr_settings, "prowlarr")
+    );
+    let (rdt_state, rdt_items) = match rdt {
+        Ok(Some(items)) => (RdtState::Ok, items),
+        Ok(None) => (RdtState::Unconfigured, Vec::new()),
+        Err(_) => (RdtState::Unavailable, Vec::new()),
+    };
+    let rdt_identifiers: Vec<RdtIdentity> = rdt_items
+        .iter()
+        .map(|item| RdtIdentity {
+            torrent_id: item.torrent_id.clone(),
+            hash: item.hash.clone(),
+        })
+        .collect();
+    let identity = |snapshot: &QueueSnapshot| {
+        snapshot
+            .items
+            .iter()
+            .map(|item| QueueIdentity {
+                id: item.id,
+                download_id: item.download_id.clone(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let correlations = if matches!(rdt_state, RdtState::Ok) {
+        correlate(&identity(&radarr), &identity(&sonarr), &rdt_identifiers)
+    } else {
+        Vec::new()
+    };
+    let history_identity = |history: &history::History| {
+        history
+            .items
+            .iter()
+            .map(|event| QueueIdentity {
+                id: event.id,
+                download_id: event.download_id.clone(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let history_correlations = correlate(
+        &history_identity(&radarr_history),
+        &history_identity(&sonarr_history),
+        &rdt_identifiers,
+    );
+    let poster_associations = association::remember(
+        &c,
+        &rdt_identifiers,
+        &correlations,
+        &history_correlations,
+        &radarr,
+        &sonarr,
+        &radarr_history,
+        &sonarr_history,
+    )
+    .await;
+    Json(CenterSnapshot {
+        radarr,
+        sonarr,
+        rdt: RdtSummary {
+            state: rdt_state,
+            items: rdt_items,
+        },
+        correlations,
+        history_correlations,
+        poster_associations,
+        history: [radarr_history, sonarr_history, prowlarr_history],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn missing_metrics_are_not_zero_and_private_fields_are_not_forwarded() {
+        let item: QueueItem = serde_json::from_value(json!({
+            "id": 1, "title": "Example", "outputPath": "/private",
+            "downloadId": "hash", "trackedDownloadState": "importPending"
+        }))
+        .unwrap();
+        let value = serde_json::to_value(item).unwrap();
+        assert!(value["size"].is_null());
+        assert!(value["sizeleft"].is_null());
+        assert!(value.get("outputPath").is_none());
+        assert_eq!(value["trackedDownloadState"], "importPending");
+    }
+
+    #[test]
+    fn invalid_metrics_are_unknown_and_wrong_types_are_rejected() {
+        let mut item: QueueItem = serde_json::from_value(json!({
+            "id": 1, "size": 10, "sizeleft": 11
+        }))
+        .unwrap();
+        item.normalize();
+        assert_eq!(item.size, Some(10.0));
+        assert_eq!(item.sizeleft, None);
+        assert!(serde_json::from_value::<QueueItem>(json!({"id": "1"})).is_err());
+    }
+}

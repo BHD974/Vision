@@ -1,0 +1,173 @@
+import { createApprovals } from '/web/js/approvals.js';
+import { mountModuleVisibility } from '/web/js/module-visibility.js';
+import { createAccount } from '/web/js/account.js';
+import { mountThemeStudio } from '/web/js/theme-studio.js';
+import { mountGateway } from '/web/js/gateway.js';
+import { createConsole } from '/web/js/console.js';
+import { createDashboard } from '/web/js/dashboard.js';
+import { createIntelligence } from '/web/js/intelligence.js';
+import { createDiscovery } from '/web/js/discovery.js';
+import { movieCodecCategory } from '/web/js/quality.js';
+import { createMonitoring } from '/web/js/monitoring.js';
+import { createPlex } from '/web/js/plex.js';
+import { createTdarr } from '/web/js/tdarr.js';
+import { createGotify } from '/web/js/gotify.js';
+import { createStorage } from '/web/js/storage.js';
+import { createDoctor } from '/web/js/media-doctor.js';
+import { createDownloads } from '/web/js/downloads.js';
+import { createRdt } from '/web/js/rdt.js';
+import { createQuven } from '/web/js/quven.js';
+import { createSeerr } from '/web/js/seerr.js';
+import { createLidarr } from '/web/js/lidarr.js';
+import { createDeezer } from '/web/js/deezer.js';
+import { createIntegrationSettings } from '/web/js/integration-settings.js';
+import { createIntegrationProbe } from '/web/js/integration-probe.js';
+import { createRadarrObjectives } from '/web/js/radarr-objectives.js';
+import { createRadarrLibrary } from '/web/js/radarr-library.js';
+import { createRadarrDetails } from '/web/js/radarr-details.js';
+import { createSonarrObjectives } from '/web/js/sonarr-objectives.js';
+import { openReleasePanel, closeReleasePanel } from '/web/js/release-panel.js';
+import { createSonarrLibrary } from '/web/js/sonarr-library.js';
+import { createTabRefresh } from '/web/js/tab-refresh.js';
+import { enhanceRefreshButtons } from '/web/js/dom.js';
+import { mountServiceArtwork } from '/web/js/service-artwork.js';
+import { mountIntegrationDialogs } from '/web/js/integration-dialogs.js';
+
+function mountSidebarOptions(){
+ const menu=document.querySelector('aside .links');
+ const links=Array.from(menu.querySelectorAll('a.nav'));
+ const defaults=links.map(link=>link.getAttribute('href'));
+ const byId=new Map(links.map(link=>[link.getAttribute('href'),link]));
+ const key='arrmanager.sidebar.options.v1';
+ let saved={};
+ try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{};}catch{}
+ let brand=saved.brand==='name'?'name':'logo';
+ let order=Array.isArray(saved.order)?[...new Set(saved.order.filter(id=>byId.has(id)))]:[];
+ order.push(...defaults.filter(id=>!order.includes(id)));
+ const target=document.getElementById('sidebar-order-options');
+ const status=document.getElementById('sidebar-options-status');
+ function apply(){
+  document.getElementById('sidebar-brand-logo').hidden=brand!=='logo';
+  document.getElementById('sidebar-brand-name').hidden=brand!=='name';
+  document.querySelectorAll('input[name="sidebar-brand"]').forEach(input=>{input.checked=input.value===brand;});
+  for(const id of order)menu.append(byId.get(id));
+  target.replaceChildren();
+  order.forEach((id,index)=>{
+   const row=document.createElement('div');row.className='vision-actions';
+   const label=document.createElement('span');label.textContent=byId.get(id).lastElementChild.textContent;
+   row.append(label);
+   for(const [delta,caption] of [[-1,'Monter'],[1,'Descendre']]){
+    const button=document.createElement('button');button.type='button';
+    button.textContent=delta<0?'↑':'↓';button.setAttribute('aria-label',caption+' '+label.textContent);
+    button.disabled=index+delta<0||index+delta>=order.length;
+    button.addEventListener('click',()=>{
+     [order[index],order[index+delta]]=[order[index+delta],order[index]];
+     save();apply();
+    });row.append(button);
+   }
+   target.append(row);
+  });
+ }
+ function save(){
+  try{localStorage.setItem(key,JSON.stringify({brand,order}));status.textContent='Options enregistrées.';}
+  catch{status.textContent='Options appliquées, mais sauvegarde indisponible.';}
+ }
+ document.querySelectorAll('input[name="sidebar-brand"]').forEach(input=>input.addEventListener('change',()=>{
+  if(input.checked){brand=input.value==='name'?'name':'logo';save();apply();}
+ }));
+ document.getElementById('sidebar-options-reset').addEventListener('click',()=>{brand='logo';order=[...defaults];save();apply();});
+ apply();
+}
+mountSidebarOptions();
+mountModuleVisibility();
+const refreshThemeAssets=mountThemeStudio();
+const gateway=mountGateway();
+const consoleVision=createConsole(()=>isAuthenticated());
+enhanceRefreshButtons();
+mountServiceArtwork();
+const closeIntegrationDialogs=mountIntegrationDialogs();
+window.addEventListener('hashchange',closeIntegrationDialogs);
+const logo=document.querySelector('.logo img');
+if(logo){
+ const fallback=logo.previousElementSibling;
+ const showLogo=()=>{logo.hidden=false;if(fallback)fallback.hidden=true;};
+ const showFallback=()=>{logo.hidden=true;if(fallback)fallback.hidden=false;};
+ logo.addEventListener('load',showLogo);
+ logo.addEventListener('error',showFallback);
+ if(logo.complete){if(logo.naturalWidth>0)showLogo();else showFallback();}
+}
+
+const account=createAccount({onAuthenticated:loadAuthenticated,onUnauthenticated:()=>{gateway?.clear();consoleVision.clear();closeIntegrationDialogs();clearMonitoring();clearRadarrLibrary();clearSonarrLibrary();clearMovieDetails();closeReleasePanel();clearIntegrationProbe();clearIntegrationSettings();clearPlexPrivateData();clearQuvenPrivateData();clearSeerrPrivateData();clearLidarrPrivateData();clearDeezerPrivateData();clearTdarrPrivateData();clearGotifyPrivateData();clearApprovals();clearRdtPrivateData();clearDownloads();clearStorage();clearDoctor();clearDashboardActivity();clearIntelligence();clearDiscovery();tabRefresh.reset();}});
+const isAuthenticated=account.isAuthenticated;
+const {startMonitoring,clearMonitoring}=createMonitoring(isAuthenticated);
+const {setDashboardService,probeDashboardIntegrations,clearIntegrationProbe}=createIntegrationProbe(isAuthenticated);
+const {effectiveMovieGroups,assessMovie,loadLibraryObjectives,refreshLibraryGoalRoots,loadMovieObjectives,movieObjectivesEditor,loadQualityObjectives,readObjectives}=createRadarrObjectives(()=>({adminAuthenticated:isAuthenticated(),...readRadarrLibrary()}),()=>renderLibrary(),()=>{renderDashboard();refreshIntelligenceMetadata();});
+const {clearRadarrLibrary,renderLibrary,loadRadarrMovies,readRadarrLibrary}=createRadarrLibrary(isAuthenticated,assessMovie,refreshLibraryGoalRoots,(...args)=>showMovieDetails(...args),()=>{renderDashboard();renderDownloads();refreshIntelligenceMetadata();},setDashboardService);
+const {showMovieDetails,clearMovieDetails}=createRadarrDetails(openReleasePanel,effectiveMovieGroups,assessMovie,movieObjectivesEditor,isAuthenticated);
+const {sonarrObjectiveState,loadSonarrGlobalObjectives,sonarrObjectiveEditor}=createSonarrObjectives(isAuthenticated);
+const {clearSonarrLibrary,loadSonarrSeries,readSonarrLibrary}=createSonarrLibrary(isAuthenticated,sonarrObjectiveState,sonarrObjectiveEditor,()=>{renderDashboard();renderDownloads();refreshIntelligenceMetadata();},setDashboardService);
+const {clearPlexPrivateData,loadPlexStats,loadPlexSessions,loadPlexHistory,loadPlexOverview,loadPlexSettingsStatus}=createPlex(isAuthenticated);
+const {clearTdarrPrivateData,loadTdarrSettingsStatus,refreshTdarr}=createTdarr(isAuthenticated);
+const {clearGotifyPrivateData,loadGotifySettingsStatus,loadPreferences,loadDeliveryStatus}=createGotify(isAuthenticated);
+const {clearApprovals,loadApprovals}=createApprovals(isAuthenticated);
+const {clearStorage,loadStorage}=createStorage(isAuthenticated,effectiveMovieGroups);
+const {clearDoctor,analyzeDoctor}=createDoctor(isAuthenticated);
+const {clearDownloads,loadDownloadsIfVisible,renderDownloads}=createDownloads(isAuthenticated,()=>({...readRadarrLibrary(),...readSonarrLibrary()}));
+const {clearRdtPrivateData,loadRdtSettingsStatus}=createRdt(isAuthenticated);
+const {clearQuvenPrivateData,loadQuvenOverview,loadQuvenSessions,loadQuvenHistory,loadQuvenSettingsStatus}=createQuven(isAuthenticated);
+const {clearSeerrPrivateData,loadSeerrSettingsStatus,loadSeerrRequests,previewDiscoveryMedia}=createSeerr(isAuthenticated,setDashboardService,intent=>onMediaSubmitted(intent));
+const {clearLidarrPrivateData,loadLidarrSettingsStatus,previewDiscoveryArtist}=createLidarr(isAuthenticated,setDashboardService);
+const {clearDeezerPrivateData,loadDeezerSettingsStatus}=createDeezer(isAuthenticated);
+const {clearIntegrationSettings,loadRadarrSettingsStatus,loadSonarrSettingsStatus,loadProwlarrSettingsStatus,loadSpecialHotfolderSettings}=createIntegrationSettings(()=>({adminAuthenticated:isAuthenticated(),...readRadarrLibrary(),...readSonarrLibrary()}),()=>({}),setDashboardService);
+const {loadIntelligence,clearIntelligence,refreshIntelligenceMetadata}=createIntelligence(isAuthenticated,()=>readRadarrLibrary().libraryMovies,()=>readSonarrLibrary().sonarrSeries,assessMovie);
+const {loadDiscovery,clearDiscovery,onMediaSubmitted}=createDiscovery(isAuthenticated,previewDiscoveryMedia,previewDiscoveryArtist);
+const {loadDashboardActivity,renderDashboard,clearDashboardActivity}=createDashboard(()=>({adminAuthenticated:isAuthenticated(),...readRadarrLibrary(),...readSonarrLibrary(),...readObjectives()}),assessMovie,movieCodecCategory);
+
+const integrationRefreshTasks={
+ plexSettings:loadPlexSettingsStatus,tdarrSettings:loadTdarrSettingsStatus,
+ gotifySettings:loadGotifySettingsStatus,preferences:loadPreferences,
+ deliveries:loadDeliveryStatus,rdtSettings:loadRdtSettingsStatus,
+ quvenSettings:loadQuvenSettingsStatus,seerrSettings:loadSeerrSettingsStatus,lidarrSettings:loadLidarrSettingsStatus,deezerSettings:loadDeezerSettingsStatus,prowlarrSettings:loadProwlarrSettingsStatus,
+ specialSettings:loadSpecialHotfolderSettings,sonarrSettings:loadSonarrSettingsStatus,
+ radarrSettings:loadRadarrSettingsStatus
+};
+const tabRefresh=createTabRefresh(isAuthenticated,{
+ dashboard:{probe:probeDashboardIntegrations,radarr:loadRadarrMovies,sonarr:loadSonarrSeries},
+ bibliotheque:{radarr:loadRadarrMovies},
+ series:{sonarr:loadSonarrSeries},
+ storage:{storage:loadStorage},
+ doctor:{doctor:analyzeDoctor},
+ libraries:{plex:loadPlexOverview,quven:loadQuvenOverview},
+ historique:{plexHistory:()=>loadPlexHistory(0),quvenHistory:()=>loadQuvenHistory(0),activity:loadDashboardActivity},
+ downloads:{radarr:loadRadarrMovies,sonarr:loadSonarrSeries},
+ demandes:{seerrRequests:loadSeerrRequests},
+ discovery:{discovery:loadDiscovery},
+ approbations:{approvals:loadApprovals},
+ musique:{lidarrSettings:loadLidarrSettingsStatus},
+ monitoring:{plexStats:loadPlexStats,tdarr:refreshTdarr},
+ parametres:integrationRefreshTasks,
+ integrations:integrationRefreshTasks
+},{
+ cooldownMs:30000,
+ cooldowns:{
+  radarr:300000,sonarr:300000,storage:300000,doctor:300000,
+  plexSettings:300000,tdarrSettings:300000,gotifySettings:300000,
+  preferences:300000,rdtSettings:300000,quvenSettings:300000,
+  prowlarrSettings:300000,specialSettings:300000,seerrSettings:300000,lidarrSettings:300000,deezerSettings:300000,
+  sonarrSettings:300000,radarrSettings:300000
+ }
+});
+function refreshActivePage(){
+ if(!isAuthenticated())return;
+ tabRefresh.open(location.hash);
+ if(!location.hash||location.hash==='#dashboard')void loadIntelligence();
+}
+window.addEventListener('hashchange',refreshActivePage);
+function loadAuthenticated(){
+ if(location.hash==='#options')void gateway?.refresh();
+ void refreshThemeAssets();
+ startMonitoring();loadDownloadsIfVisible();
+ loadQualityObjectives();loadSonarrGlobalObjectives();loadMovieObjectives();loadLibraryObjectives();
+ refreshActivePage();
+}
+account.start();

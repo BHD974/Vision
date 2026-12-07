@@ -1,0 +1,27 @@
+# Multi-source release search 
+
+## Search source vs indexer
+- **Search source**: the service queried by ARR Manager (Radarr, Sonarr, Prowlarr).
+- **Indexer**: the tracker/provider returning a release (for example C411).
+- Display both separately; never imply that an indexer is the search source.
+- The current movie search is Radarr-only. Labels reading `[Radarr]` are accurate for that endpoint, not evidence that Prowlarr is already connected.
+
+## Planned integrations
+1. **Prowlarr settings**: separately configured URL and API key, tested server-side, securely stored using the existing encrypted-settings approach. No credentials exposed to browser JavaScript.
+2. **Prowlarr search**: use Prowlarr's search API with appropriate movie/TV categories and available identifiers. Normalize result title, size, protocol, seeders, indexer, guid/link, and `source: "prowlarr"`. Some results may not be directly grab-able by Radarr/Sonarr; do not silently treat Prowlarr's GUID as an ARR application's GUID.
+3. **Sonarr library**: separate series/season/episode browsing with TVDb IDs when available. Sonarr interactive search must be scoped to the correct episode(s) or season, not just the series title.
+4. **Combined results**: retain source provenance, optionally deduplicate equivalent releases while preserving all source entries and their download routes. Filtering is shared across sources; each result retains its own source-specific grab path.
+5. **Manual grab**: Radarr/Sonarr interactive grabs use fresh server-side validation of the exact release and explicit user confirmation. Prowlarr results require a verified download route and appropriate ARR matching before enabling a grab. No automatic grabs, media edits, imports or deletions.
+
+## Matching and storage boundaries
+
+- **Counterpart lookup** uses the complete release title and originating indexer name. File size, hashes and protocol can differ across APIs. Multiple distinct Prowlarr records sharing this identity prevent a Prowlarr-derived grab offer.
+- **Display** keeps distinct Prowlarr records. The movie list combines source labels only for a single result per source with the same known size and protocol, an eligible Radarr result, and complete result lists.
+- The requested movie must still be the current Radarr movie. Only use a real, freshly fetched Radarr release GUID and indexer ID for Radarr's existing manual grab endpoint. Never submit Prowlarr's GUID as a Radarr GUID. Ambiguous Radarr counterparts are not offered as direct grabs.
+- A Prowlarr-only result with no Radarr counterpart is visible and filterable, but not yet directly downloadable through the existing Radarr grab route. The verification endpoint is read-only.
+- **ARR Manager must never mount, read, scan, modify, rename, delete, or import files on the NAS.** No NAS credentials, file paths, shares, or storage mounts are required by ARR Manager. Radarr/Sonarr and their download clients manage downloads and media imports independently.
+- Downloads are **always manually selected and confirmed** by the user. Radarr/Sonarr decide how to handle the downloaded file and whether it replaces an existing copy. Do not add duplicate-file checks in ARR Manager.
+- For torrents, a known zero-seeder result remains ineligible for grab. Preserve the existing manual ability to select releases Radarr marks rejected for profile/score reasons.
+
+## Why Prowlarr may show more
+Prowlarr can query indexers independently of Radarr/Sonarr's configured categories, restrictions, availability, profiles, and search parameters. Compare the actual query, enabled indexers, categories and limits before assuming a provider is missing releases.
