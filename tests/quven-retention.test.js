@@ -26,7 +26,7 @@ test('Quven history proves a play only with native item or parent series identit
 
 test('Missing Quven history and sizes remain unknown; no paths or keys are copied',()=>{
  const data={...page,items:[{...source,sizeBytes:null,addedUtc:null,
-  filePath:'/mnt/nas',apiKey:'private'}]};
+  filePath:'/mnt/example-media',apiKey:'private'}]};
  const [item]=quvenRows(data,'movie','Films',{items:[]});
  assert.equal(item.size,null);
  assert.equal(item.addedAt,null);
@@ -35,7 +35,7 @@ test('Missing Quven history and sizes remain unknown; no paths or keys are copie
  assert.equal(item.tmdbId,42);
  assert.equal(item.filePath,undefined);
  assert.ok(!JSON.stringify(item).includes('private'));
- assert.ok(!JSON.stringify(item).includes('/mnt/nas'));
+ assert.ok(!JSON.stringify(item).includes('/mnt/example-media'));
 });
 
 test('Quven observations never merge unrelated titles or fabricate completed series',()=>{
