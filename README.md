@@ -1,6 +1,8 @@
 # Vision 1.0.0
 
-![Vision Logo](src/logo.png)
+<p align="center">
+  <img src="src/logo.png" alt="Vision Logo" width="250">
+</p>
 
 Vision is a self-hosted media management dashboard built with Rust, Axum and native JavaScript. It brings connected media services together in a single web interface.
 
