@@ -329,15 +329,23 @@ All proposed changes are subject to review before being merged into the project.
 - [View open issues](https://github.com/BHD974/Vision/issues)
 - [View pull requests](https://github.com/BHD974/Vision/pulls)
 
+
 ---
 
 ## License
 
-No license has been assigned at this time.
+Copyright © 2026 BHD974. All rights reserved.
 
-All rights reserved.
+Vision is free to use for personal, non-commercial purposes.
+
+Source code is publicly available for transparency,
+security auditing and community contributions.
+
+Redistribution, commercial use and distribution of modified
+versions require prior written permission.
 
 ---
+
 
 <p align="center">
   <strong>VISION</strong>
