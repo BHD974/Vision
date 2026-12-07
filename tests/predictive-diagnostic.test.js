@@ -5,12 +5,12 @@ import { safePredictiveDiagnostic } from '../src/web/js/predictive-diagnostic.js
 test('export contains only safe aggregated fields, never arbitrary server secrets',()=>{
  const unsafe={source:'plex',coverage:'sufficient',pressure:'review',samples:97,
   spanHours:96,observedPeakSessions:3,observedPeakBandwidthKbps:5000,transcodePercent:70,
-  apiKey:'PRIVATE_TOKEN',server:'192.168.1.27',viewer:'Someone',mediaTitle:'PRIVATE_MOVIE',
+  apiKey:'PRIVATE_TOKEN',server:'10.123.45.67',viewer:'Someone',mediaTitle:'PRIVATE_MOVIE',
   items:[{title:'PRIVATE_MOVIE'}]};
  const output=safePredictiveDiagnostic({sources:[unsafe,{source:'quven',coverage:'stale',pressure:'unknown'}],
   password:'SUPER_SECRET',token:'SUPER_SECRET',rawItems:[{title:'PRIVATE_MOVIE'}]});
  const raw=JSON.stringify(output);
- for(const secret of ['PRIVATE_TOKEN','SUPER_SECRET','PRIVATE_MOVIE','Someone','192.168.1.27'])
+ for(const secret of ['PRIVATE_TOKEN','SUPER_SECRET','PRIVATE_MOVIE','Someone','10.123.45.67'])
   assert.equal(raw.includes(secret),false,secret);
  assert.equal(output.sources.length,2);
  assert.equal(output.queues.length,2);
