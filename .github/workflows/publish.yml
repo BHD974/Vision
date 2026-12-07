@@ -42,3 +42,28 @@ jobs:
 
       - name: Validate Docker image
         run: docker image inspect vision:validation
+
+  publish:
+    name: Publish Vision latest
+    needs: validate
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout validated source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build Docker image
+        run: docker build --tag ghcr.io/bhd974/vision:latest .
+      - name: Publish Docker image
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
+        run: |
+          set -eu
+          trap 'docker logout ghcr.io' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username BHD974 --password-stdin
+          docker push ghcr.io/bhd974/vision:latest
