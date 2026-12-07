@@ -193,10 +193,10 @@ mod tests {
     fn rejects_untrusted_urls_and_malformed_keys() {
         for (url, key) in [
             ("http://127.0.0.1:5181", "secret"),
-            ("http://192.168.1.10:5181/?key=secret", "qvn_secret"),
-            ("http://user:pass@192.168.1.10:5181", "qvn_secret"),
-            ("http://192.168.1.10:5181", "bad\nkey"),
-            ("http://192.168.1.10:5181", ""),
+            ("http://10.123.45.68:5181/?key=secret", "qvn_secret"),
+            ("http://user:pass@10.123.45.68:5181", "qvn_secret"),
+            ("http://10.123.45.68:5181", "bad\nkey"),
+            ("http://10.123.45.68:5181", ""),
         ] {
             let settings = RadarrSettings {
                 url: url.into(),
@@ -205,7 +205,7 @@ mod tests {
             assert!(!valid_settings(&settings, NetworkPolicy::Production));
         }
         let settings = RadarrSettings {
-            url: "http://192.168.1.10:5181".into(),
+            url: "http://10.123.45.68:5181".into(),
             api_key: "qvn_secret".into(),
         };
         assert!(valid_settings(&settings, NetworkPolicy::Production));
