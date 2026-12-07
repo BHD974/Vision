@@ -55,7 +55,7 @@ async fn fake_servers(
                     async move {
                         if headers.get("x-gotify-key").and_then(|v| v.to_str().ok())
                             != Some("test-token")
-                            || body["title"] != "Vision · Nouveau film"
+                            || body["title"] != "Vision · New movie"
                             || !body["message"]
                                 .as_str()
                                 .is_some_and(|s| s.contains("Après"))
@@ -272,7 +272,7 @@ async fn opted_in_upgrades_and_new_movies_use_distinct_titles() {
     arr::scan(&state, &prefs).await.unwrap();
     assert_eq!(
         *titles.lock().await,
-        vec!["Vision · Nouveau film", "Vision · Film amélioré"]
+        vec!["Vision · New movie", "Vision · Movie upgraded"]
     );
     task.abort();
     tokio::fs::remove_dir_all(dir).await.unwrap();
