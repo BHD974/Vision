@@ -132,7 +132,7 @@ mod tests {
                 "fileCount": 1, "sizeBytes": 2147483648u64,
                 "seriesId": LIBRARY, "seasonNumber": 1, "episodeNumber": 1,
                 "episodeNumberEnd": null,
-                "path": "/mnt/nas/secret", "apiKey": "private-key"
+                "path": "/mnt/example-media/secret", "apiKey": "private-key"
             }],
             "page": 1, "pageSize": PAGE_SIZE, "totalCount": 1,
             "token": "private-key"
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(serialized["items"][0]["seriesId"], LIBRARY);
         assert_eq!(serialized["items"][0]["episodeNumberEnd"], Value::Null);
         let text = serialized.to_string();
-        assert!(!text.contains("/mnt/nas"));
+        assert!(!text.contains("/mnt/example-media"));
         assert!(!text.contains("private-key"));
     }
 
