@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn url_validation_rejects_untrusted_schemes_and_credentials() {
     assert!(valid_url("http://radarr:7878"));
-    assert!(valid_url("http://192.168.1.27:7878/"));
+    assert!(valid_url("http://10.123.45.67:7878/"));
     assert!(valid_url("http://radarr:7878/"));
     for value in [
         "file:///etc/passwd",
