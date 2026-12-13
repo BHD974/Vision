@@ -56,16 +56,16 @@ pub(super) fn correlate_sources(
     sources: &[(&'static str, &[QueueIdentity])],
     rdt: &[RdtIdentity],
 ) -> Vec<Correlation> {
-    let mut by_hash: HashMap<String, Vec<String>> = HashMap::new();
+    let mut by_hash: HashMap<String, Vec<&str>> = HashMap::new();
     for item in rdt {
         if let Some(hash) = item.hash.as_deref().and_then(canonical_hash) {
             by_hash
                 .entry(hash)
                 .or_default()
-                .push(item.torrent_id.clone());
+                .push(item.torrent_id.as_str());
         }
     }
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(sources.iter().map(|(_, items)| items.len()).sum());
     for &(source, items) in sources {
         for item in items {
             let key = item.download_id.as_deref().and_then(canonical_hash);
@@ -79,7 +79,7 @@ pub(super) fn correlate_sources(
                 }
                 None => (CorrelationState::Unmatched, None),
                 Some(hash) => match by_hash.get(&hash).map(Vec::as_slice) {
-                    Some([id]) => (CorrelationState::Matched, Some(id.clone())),
+                    Some([id]) => (CorrelationState::Matched, Some((*id).to_owned())),
                     Some(ids) if ids.len() > 1 => (CorrelationState::Ambiguous, None),
                     Some(_) | None => (CorrelationState::Unmatched, None),
                 },

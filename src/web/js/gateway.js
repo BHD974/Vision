@@ -1,7 +1,7 @@
 import {translate as tr,currentLocale} from './i18n.js';
 import { apiFetch } from '/web/api.js';
 
-const LABELS = {"status":"Version et capacités","integrations":"État des intégrations","libraries":"Films et séries","intelligence":"Analyses Vision","activity":"Activité des bibliothèques","downloads":"Files de téléchargement","trends":"Tendances","preview":"Simulation de propositions","playback":"Lectures Plex et Quven","storage":"Stockage","tdarr":"Supervision Tdarr","requests":"Demandes Seerr","objectives":"Objectifs de qualité","context":"Contexte Vision","propose":"Soumettre des propositions","portainer":"Lire les conteneurs Portainer","mcp":"Accès MCP"};
+const LABELS = {"status":"Version et capacités","integrations":"État des intégrations","libraries":"Films et séries","intelligence":"Analyses Vision","activity":"Activité des bibliothèques","downloads":"Files de téléchargement","trends":"Tendances","preview":"Simulation de propositions","playback":"Lectures Plex et Quven","storage":"Stockage","tdarr":"Supervision Tdarr","requests":"Demandes Seerr","objectives":"Objectifs de qualité","context":"Contexte Vision","propose":"Soumettre des propositions","portainer":"Lire les conteneurs Portainer","mcp":"Accès MCP","web":"Recherche Web en lecture seule"};
 const scopeName=scope=>tr('gateway.scope.'+scope,LABELS[scope]||scope);
 
 export function mountGateway(){

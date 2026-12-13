@@ -49,17 +49,17 @@ pub(crate) async fn update(
     Ok(Json(public_settings(&settings)))
 }
 
+fn valid_key_label(label: &str) -> bool {
+    !label.is_empty() && label.chars().count() <= 60 && !label.chars().any(char::is_control)
+}
+
 /// Creates a random scoped key. The plaintext is returned exactly once.
 pub(crate) async fn create_key(
     State(c): State<Shared>,
     Json(input): Json<CreateKey>,
 ) -> Result<Json<Value>, ApiError> {
     let label = input.label.trim();
-    if label.is_empty()
-        || label.chars().count() > 60
-        || input.scopes.is_empty()
-        || input.scopes.len() > SCOPES.len()
-    {
+    if !valid_key_label(label) || input.scopes.is_empty() || input.scopes.len() > SCOPES.len() {
         return Err(error(
             StatusCode::BAD_REQUEST,
             "Nom ou permissions Gateway invalides",
@@ -134,6 +134,16 @@ pub(crate) async fn activity(State(c): State<Shared>) -> Json<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gateway_labels_reject_control_characters_and_oversized_names() {
+        for label in ["local\nadmin", "local\radmin", "local\tadmin", ""] {
+            assert!(!valid_key_label(label));
+        }
+        assert!(!valid_key_label(&"x".repeat(61)));
+        assert!(valid_key_label("Local Gateway"));
+        assert!(valid_key_label(&"x".repeat(60)));
+    }
+
     #[test]
     fn public_snapshot_never_contains_hashes_or_secrets() {
         let settings = GatewaySettings {

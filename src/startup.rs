@@ -105,7 +105,7 @@ pub(super) async fn run() {
     let config = Arc::new(Config {
         network_policy: NetworkPolicy::Production,
         theme_dir: config_dir.join("theme-studio"),
-        gateway: crate::gateway::GatewayState::load(config_dir.join("gateway.json"))
+        gateway: crate::gateway::GatewayState::load(config_dir.join("gateway.json"), secret)
             .await
             .expect("Invalid gateway configuration; refusing to start"),
         theme_lock: tokio::sync::Mutex::new(()),

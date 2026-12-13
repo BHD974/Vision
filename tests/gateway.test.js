@@ -36,7 +36,9 @@ test('Options mounts safely in the existing browser frontend',()=>{
  assert.match(js,/confirm\(/);
  assert.match(js,/return \{refresh,clear\}/);
  assert.match(entry,/gateway\?\.clear\(\)/);
- assert.match(read('src/app.rs'),/CACHE_CONTROL/);
+ assert.match(read('src/app.rs'),/app_security::\{check_origin, check_session, security_headers\}/);
+ assert.match(read('src/app_security.rs'),/CACHE_CONTROL/);
+ assert.match(read('src/app_security.rs'),/HeaderValue::from_static\("no-store"\)/);
 });
 
 test('Gateway locks all mutation controls during any mutation',()=>{

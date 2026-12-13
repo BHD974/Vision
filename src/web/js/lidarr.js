@@ -1,5 +1,5 @@
 import {translate as tr} from './i18n.js';
-import { apiFetch } from '../api.js';
+import { readApiJson } from '../api.js';
 
 export function safeMusicArt(value){
  if(typeof value!=='string')return null;
@@ -22,12 +22,7 @@ export function createLidarr(isAuthenticated, setDashboardService) {
   if(className)node.className=className;
   return node;
  };
- async function read(path,settings={}) {
-  const response=await apiFetch(path,{credentials:'same-origin',cache:'no-store',...settings});
-  const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw Error(data.error||tr('lidarr.message.lidarrUnavailable','Lidarr indisponible'));
-  return data;
- }
+ const read = (path, settings = {}) => readApiJson(path, settings, () => tr('lidarr.message.lidarrUnavailable','Lidarr indisponible'));
  const post=(path,body)=>read(path,{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
  });

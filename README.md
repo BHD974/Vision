@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-1.4.0-0078D4?style=flat-square">
+  <img src="https://img.shields.io/badge/Version-1.5.2-0078D4?style=flat-square">
   <img src="https://img.shields.io/badge/Rust-Backend-DEA584?style=flat-square&logo=rust">
   <img src="https://img.shields.io/badge/JavaScript-Frontend-F7DF1E?style=flat-square&logo=javascript&logoColor=black">
   <img src="https://img.shields.io/badge/Docker-Supported-2496ED?style=flat-square&logo=docker&logoColor=white">
@@ -102,6 +102,13 @@ Vision is designed for homelab enthusiasts, media server administrators and anyo
 - **Predictive Intelligence** — Identify potential infrastructure issues.
 - **Vision Context Engine** — Consolidate contextual information from connected services.
 
+### Vision 1.5.2 — J.A.R.V.I.S. expansion
+
+- 42 permission-scoped MCP tools for media searches, quality details, history, collection audits, service diagnostics and external metadata.
+- Human Approval Center with separate authenticated confirmation for supported Seerr and Radarr/Sonarr additions. No immediate ARR search or assistant execution.
+- Read-only external metadata and bounded source coverage; incomplete results are explicitly identified.
+- Frontend loading, security and notification improvements. Live integration and performance acceptance remain to be verified.
+
 ### J.A.R.V.I.S. Gateway
 
 - Permission-controlled gateway.
@@ -109,6 +116,43 @@ Vision is designed for homelab enthusiasts, media server administrators and anyo
 - Human Approval Center.
 - Explicit confirmation for supported media requests.
 - Controlled access to connected services.
+
+### What can you ask J.A.R.V.I.S.?
+
+Connect a compatible assistant to Vision's permission-scoped MCP Gateway. The examples below use **generic placeholders**, not real media titles. Actual answers depend on connected services, granted scopes and source coverage.
+
+**Library and quality (read-only)**
+- "What is the current resolution and codec of the movie {movie_name}?"
+- "Find {series_name} in my library and list missing episodes."
+- "Which movies need a quality review?"
+- "Search my music library for {artist_name}."
+- "Are any items from collection {collection_name} missing from Radarr?" (Requires a verified external collection ID.)
+
+**History and reports (read-only)**
+- "Which movies were imported into Radarr today?"
+- "Show Sonarr imports and upgrades this week."
+- "Which albums were imported into Lidarr this month?"
+- "Which movies have been watched recently on Plex or Quven?"
+- "Summarize additions across Radarr, Sonarr and Lidarr for {date}."
+
+ARR import history and Plex/Quven playback history are **separate sources**. Date-based ARR reports use the requested time-zone offset and bounded source pages. Results may be incomplete: a missing result does not prove no event occurred.
+
+**Discovery, operations and diagnostics (read-only)**
+- "Search for a higher-quality candidate for {movie_name} without downloading it."
+- "What is the state of my Tdarr queue?"
+- "Which downloads are currently waiting?"
+- "Check the health of my connected services."
+- "Which Docker containers are reported by Portainer?"
+- "Recommend additions based on the collections I already have." (Recommendations are not proof of availability.)
+
+**Actions requiring human review**
+- "Propose adding {movie_name} to my library."
+- "Prepare a request for {series_name}."
+- "Propose reviewing the quality of {movie_name}."
+- "Prepare a restart proposal for {container_name}."
+- "What happened to the proposal I submitted?"
+
+**An assistant can propose, but cannot approve or execute its own proposals.** Supported execution paths require a separate authenticated human decision and explicit confirmation; other actions remain proposal-only in the 1.5.2.
 
 ### Personalization
 
@@ -207,7 +251,7 @@ Follow the installation guide for deployment and configuration instructions.
 | [Human Approval Center](docs/HUMAN_APPROVAL_MCP.md) | Approval and permission controls |
 | [Theme Studio](docs/theme-studio.md) | Interface customization |
 | [Languages](docs/i18n.md) | Interface and notification languages |
-| [Changelog](CHANGELOG.md) | Release changes |
+| [Changelog](CHANGELOG.md) | Release history |
 
 ---
 
@@ -266,7 +310,7 @@ The application listens on port `8080`.
 | Web interface | http://127.0.0.1:8080 |
 | Health check | http://127.0.0.1:8080/health |
 
-For local Docker development, build the image from the Dockerfile and use an untracked `.env` file and a dedicated persistent configuration volume.
+For local Docker development, use an untracked `.env` file and a dedicated persistent configuration volume.
 
 **Never use your production configuration directory for development or testing.**
 

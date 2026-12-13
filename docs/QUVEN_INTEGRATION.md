@@ -95,7 +95,7 @@ demeurent opérationnelles. La recette réelle et la CI de la branche restent
 nécessaires avant toute fusion.
 
 
-### Media Doctor — premier affichage Quven
+### Media Doctor — premier affichage Quven (PR #87)
 
 Le panneau d'audit peut maintenant parcourir séparément les bibliothèques Quven
 avec des pages d'inventaire de 100 titres. Les lignes sont observées par UUID

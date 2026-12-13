@@ -124,6 +124,35 @@ mod tests {
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn replacing_permissive_settings_restores_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "vision-private-settings-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let path = dir.join("gateway.json");
+        tokio::fs::write(&path, b"old-settings").await.unwrap();
+        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))
+            .await
+            .unwrap();
+        JsonFile::<()>::new(path.clone())
+            .save_bytes(b"new-settings")
+            .await
+            .unwrap();
+        let permissions = tokio::fs::metadata(&path).await.unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o777, 0o600);
+        assert_eq!(tokio::fs::read(&path).await.unwrap(), b"new-settings");
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
+
     #[tokio::test]
     async fn raw_bytes_are_saved_atomically_without_temp_files() {
         let dir = std::env::temp_dir().join(format!(

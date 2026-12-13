@@ -12,11 +12,15 @@ fn valid_settings(s: &RadarrSettings, policy: NetworkPolicy) -> bool {
 }
 fn authorization(s: &RadarrSettings) -> Result<header::HeaderValue, ApiError> {
     let mut auth=header::HeaderValue::from_str(&format!(
-        "MediaBrowser Client=\"Vision\", Device=\"ArrManager\", DeviceId=\"arrmanager\", Version=\"1.3.0\", Token=\"{}\"",s.api_key
+        "MediaBrowser Client=\"Vision\", Device=\"ArrManager\", DeviceId=\"arrmanager\", Version=\"{}\", Token=\"{}\"",env!("CARGO_PKG_VERSION"),s.api_key
     )).map_err(|_| error(StatusCode::BAD_REQUEST,"Clé Jellyfin invalide"))?;
     auth.set_sensitive(true);
     Ok(auth)
 }
+
+#[cfg(test)]
+#[path = "jellyfin/version_tests.rs"]
+mod version_tests;
 
 fn valid_item_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -226,6 +230,28 @@ pub(crate) async fn recently_added(State(c): State<Shared>) -> Result<Json<Value
     }).collect::<Vec<_>>() }),
     ))
 }
+/// Bounded internal inventory sample; only the Gateway comparison projects results.
+pub(crate) async fn comparison_inventory(c: &Shared, offset: u64) -> Result<Value, ApiError> {
+    let s = c
+        .jellyfin
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Jellyfin non configuré"))?;
+    let path = format!("/Items?Recursive=true&IncludeItemTypes=Movie,Series&Fields=ProviderIds&Limit=100&StartIndex={offset}");
+    let page = read(&s, &path, c.network_policy).await?;
+    if !page["Items"]
+        .as_array()
+        .is_some_and(|items| items.len() <= 100)
+    {
+        return Err(error(
+            StatusCode::BAD_GATEWAY,
+            "Inventaire Jellyfin invalide",
+        ));
+    }
+    Ok(page)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

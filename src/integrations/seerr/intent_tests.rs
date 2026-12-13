@@ -118,3 +118,28 @@ fn rejects_partial_request_parameters() {
     let intent = serde_json::from_value::<RequestIntent>(full).unwrap();
     assert!(validate(&intent).is_ok());
 }
+
+#[test]
+fn approval_dispatch_requires_exact_standard_format_and_destination() {
+    let mut intent = RequestIntent {
+        media_type: "tv".into(),
+        media_id: 42,
+        is4k: false,
+        server_id: Some(0),
+        root_folder: Some("/series".into()),
+        confirmation: None,
+    };
+    assert!(intent.matches_target("tv", 42));
+    assert!(!intent.matches_target("movie", 42));
+    assert!(!intent.matches_target("tv", 43));
+    intent.is4k = true;
+    assert!(!intent.matches_target("tv", 42));
+    intent.is4k = false;
+    intent.server_id = None;
+    assert!(!intent.matches_target("tv", 42));
+    intent.server_id = Some(0);
+    intent.root_folder = Some(String::new());
+    assert!(!intent.matches_target("tv", 42));
+    intent.root_folder = None;
+    assert!(!intent.matches_target("tv", 42));
+}

@@ -38,19 +38,26 @@ pub(crate) fn sign(secret: &str, payload: &str) -> Option<String> {
             .collect(),
     )
 }
+fn unique_session_cookie(headers: &HeaderMap) -> Option<&str> {
+    let mut session = None;
+    for header in headers.get_all(header::COOKIE) {
+        let header = header.to_str().ok()?;
+        for cookie in header.split(';').map(str::trim) {
+            if let Some(value) = cookie.strip_prefix("arr_session=") {
+                if session.replace(value).is_some() {
+                    return None;
+                }
+            }
+        }
+    }
+    session
+}
+
 pub(crate) fn session_ok(headers: &HeaderMap, c: &Config, admin: &Admin) -> bool {
     let Some(secret) = c.access_token.as_deref() else {
         return false;
     };
-    let Some(cookie) = headers
-        .get(header::COOKIE)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| {
-            h.split(';')
-                .map(str::trim)
-                .find_map(|p| p.strip_prefix("arr_session="))
-        })
-    else {
+    let Some(cookie) = unique_session_cookie(headers) else {
         return false;
     };
     if cookie.len() > 128 {
@@ -104,11 +111,27 @@ pub(crate) fn request_origin(headers: &HeaderMap) -> Option<url::Url> {
     {
         return None;
     }
+    if headers.contains_key(header::ORIGIN)
+        && (parsed.path() != "/" || parsed.query().is_some() || parsed.fragment().is_some())
+    {
+        return None;
+    }
     Some(parsed)
 }
 pub(crate) fn origin_ok(headers: &HeaderMap) -> bool {
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
-    let Some(host) = host else { return false };
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let Some(host) = hosts.next().and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    if hosts.next().is_some()
+        || host.contains(',')
+        || host.contains(char::is_whitespace)
+        || host
+            .bytes()
+            .any(|byte| matches!(byte, b'@' | b'/' | b'?' | b'#' | b'\\'))
+    {
+        return false;
+    }
     let Some(origin) = request_origin(headers) else {
         return false;
     };
@@ -144,3 +167,11 @@ pub(crate) fn cookie_header(
         if secure { "Secure" } else { "" }
     ))
 }
+
+#[cfg(test)]
+#[path = "session_cookie_tests.rs"]
+mod session_cookie_tests;
+
+#[cfg(test)]
+#[path = "session_origin_tests.rs"]
+mod session_origin_tests;

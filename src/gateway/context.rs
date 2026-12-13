@@ -84,9 +84,11 @@ fn catalog_summary(
             json!({"availability":if items.is_some(){"confirmed"}else{"partial"},
                 "count":value.get("count"),"sample":items.map(|items| items.iter().take(50)
                     .map(|item| snapshot_item(item,kind)).collect::<Vec<_>>()),
-                "sampleLimit":50})
+                "sampleLimit":50,"sampleOnly":true,"absenceProvesMissing":false,"searchTool":"vision_search_media"})
         }
-        _ => json!({"availability":"unavailable","count":null,"sample":[],"sampleLimit":50}),
+        _ => {
+            json!({"availability":"unavailable","count":null,"sample":[],"sampleLimit":50,"sampleOnly":true,"absenceProvesMissing":false,"searchTool":"vision_search_media"})
+        }
     }
 }
 

@@ -28,6 +28,9 @@ fn rate_limit_ip(ip: IpAddr) -> IpAddr {
     match ip {
         IpAddr::V4(v4) => IpAddr::V4(v4),
         IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return IpAddr::V4(mapped);
+            }
             let masked = u128::from(v6) & (u128::MAX << 64);
             IpAddr::V6(masked.into())
         }
@@ -63,13 +66,13 @@ impl LoginAttempts {
         self.cleanup(current);
         self.global_count = self.global_count.saturating_add(1);
         if !self.by_ip.contains_key(&ip) && self.by_ip.len() >= MAX_TRACKED_ADDRESSES {
-            if let Some(oldest) = self
+            // Evict the least-blocked address first, preserving longer backoffs.
+            if let Some((&weakest, _)) = self
                 .by_ip
                 .iter()
-                .min_by_key(|(_, attempt)| attempt.last_failure)
+                .min_by_key(|(_, attempt)| (attempt.count, attempt.last_failure))
             {
-                let old_ip = *oldest.0;
-                self.by_ip.remove(&old_ip);
+                self.by_ip.remove(&weakest);
             }
         }
         let attempt = self.by_ip.entry(ip).or_insert(Attempt {
@@ -131,8 +134,8 @@ mod tests {
 
     #[test]
     fn failures_are_per_ip_and_wait_grows_exponentially() {
-        let first: IpAddr = "10.123.45.68".parse().unwrap();
-        let second: IpAddr = "10.123.45.69".parse().unwrap();
+        let first: IpAddr = "192.168.1.10".parse().unwrap();
+        let second: IpAddr = "192.168.1.11".parse().unwrap();
         let mut attempts = LoginAttempts::default();
         attempts.fail(first, 100);
         assert!(!attempts.check(first, 100));
@@ -149,10 +152,24 @@ mod tests {
     }
 
     #[test]
+    fn ipv4_mapped_ipv6_and_ipv4_share_a_login_throttle() {
+        let ipv4: IpAddr = "192.168.1.10".parse().unwrap();
+        let mapped: IpAddr = "::ffff:192.168.1.10".parse().unwrap();
+        assert_eq!(rate_limit_ip(ipv4), rate_limit_ip(mapped));
+        let mut attempts = LoginAttempts::default();
+        attempts.fail(ipv4, 100);
+        assert!(!attempts.check(mapped, 100));
+        assert!(attempts.check(mapped, 101));
+        attempts.fail(mapped, 101);
+        assert!(!attempts.check(ipv4, 102));
+        assert!(attempts.check(ipv4, 103));
+    }
+
+    #[test]
     fn hostile_forwarded_headers_cannot_spoof_untrusted_peer() {
         let peer: SocketAddr = "10.0.0.8:5182".parse().unwrap();
         let mut headers = HeaderMap::new();
-        headers.insert("x-forwarded-for", "10.123.45.71, 10.0.0.8".parse().unwrap());
+        headers.insert("x-forwarded-for", "192.168.1.99, 10.0.0.8".parse().unwrap());
         assert_eq!(requester_ip(peer, &headers, None), peer.ip());
         assert_eq!(
             requester_ip(peer, &headers, Some("10.0.0.9".parse().unwrap())),
@@ -177,7 +194,7 @@ mod tests {
 
     #[test]
     fn stale_entries_expire_without_blocking_another_ip() {
-        let ip: IpAddr = "10.123.45.68".parse().unwrap();
+        let ip: IpAddr = "192.168.1.10".parse().unwrap();
         let mut attempts = LoginAttempts::default();
         for _ in 0..12 {
             attempts.fail(ip, 100);
@@ -210,3 +227,7 @@ mod tests {
         assert!(attempts.check(ip, 356));
     }
 }
+
+#[cfg(test)]
+#[path = "login_capacity_tests.rs"]
+mod capacity_tests;

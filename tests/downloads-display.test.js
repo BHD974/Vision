@@ -83,3 +83,71 @@ test('Transmission and Download Station share the existing transfer list',()=>{
  assert.equal(rows[1].progress,50);
  assert.equal(rows[1].speed,12);
 });
+
+test('historical download associations retain per-source identities and first duplicate event',()=>{
+ const data={rdt:{items:[{torrentId:'a'},{torrentId:'b'}]},history:[
+  {source:'radarr',items:[{id:2,movieId:7},{id:2,movieId:999}]},
+  {source:'sonarr',items:[{id:2,seriesId:8},{id:3,seriesId:9}]}],
+ historyCorrelations:[
+  {source:'radarr',queueId:2,state:'matched',torrentId:'a'},
+  {source:'sonarr',queueId:2,state:'matched',torrentId:'a'},
+  {source:'sonarr',queueId:3,state:'matched',torrentId:'b'},
+  {source:'radarr',queueId:777,state:'matched',torrentId:'a'},
+  {source:'radarr',queueId:2,state:'ambiguous',torrentId:'b'}]};
+ const rows=downloadRows(data,'active');
+ assert.deepEqual(rows[0].posterAssociations,[{source:'radarr',mediaId:7},{source:'sonarr',mediaId:8}]);
+ assert.deepEqual(rows[1].posterAssociations,[{source:'sonarr',mediaId:9}]);
+});
+
+test('downloads retain last successful snapshot on refresh failure and cache row transformations',()=>{
+ const js=require('node:fs').readFileSync('src/web/js/downloads.js','utf8');
+ assert.match(js,/data=snapshot;activeRows=downloadRows\(data,'active'\);historyRows=downloadRows\(data,'history'\)/);
+ assert.match(js,/const rows=\(view==='history'\?historyRows:activeRows\)\.filter/);
+ assert.match(js,/if\(!data\)render\(\)/);
+ assert.doesNotMatch(js,/catch\{[\s\S]*?data=null;el\('status'\)/);
+});
+
+test('downloads skip text building when search is empty and retain linked-source filtering',()=>{
+ const js=require('node:fs').readFileSync('src/web/js/downloads.js','utf8');
+ assert.match(js,/!query\|\|searchText\.get\(row\)\.includes\(query\)/);
+ assert.match(js,/searchText\.set\(row,downloadSearchText\(row\)\)/);
+ assert.match(js,/row\.linked\?\.some\(x=>x\.source===source\)/);
+ const rows=downloadRows({sonarr:{items:[{id:2,seriesId:8,title:'Épisode spécial'}]},rdt:{items:[{torrentId:'torrent'}]},correlations:[{source:'sonarr',queueId:2,state:'matched',torrentId:'torrent'}]},'active');
+ assert.equal(rows.filter(row=>row.source==='sonarr'||row.linked?.some(item=>item.source==='sonarr')).length,1);
+});
+
+test('download-center read-only refresh has a timeout but direct-link submission is unchanged',()=>{
+ const js=require('node:fs').readFileSync('src/web/js/downloads.js','utf8');
+ assert.match(js,/apiFetch\('\/api\/downloads\/center',\{cache:'no-store',signal:AbortSignal\.timeout\(20000\)\}\)/);
+ assert.match(js,/apiFetch\('\/api\/downloads\/direct',\{method:'POST'/);
+});
+
+test('download poster fallback never allocates a throwaway array',()=>{
+ const js=require('node:fs').readFileSync('src/web/js/downloads.js','utf8');
+ assert.match(js,/const poster=downloadPoster\(row,catalog\)/);
+ assert.match(js,/if\(poster\)\{const img=document\.createElement\('img'\)/);
+ assert.match(js,/if\(!poster\)card\.append\(fallback\(\)\)/);
+});
+
+test('download search text is prepared once per successful snapshot and discarded on logout',()=>{
+ const js=require('node:fs').readFileSync('src/web/js/downloads.js','utf8');
+ assert.match(js,/searchText=new WeakMap\(\);for\(const row of \[\.\.\.activeRows,\.\.\.historyRows\]\)searchText\.set\(row,downloadSearchText\(row\)\)/);
+ assert.match(js,/searchText\.get\(row\)\.includes\(query\)/);
+ assert.match(js,/data=null;activeRows=\[\];historyRows=\[\];searchText=new WeakMap\(\)/);
+});
+
+test('downloads invalidate stale reads after navigation without erasing the last snapshot',()=>{
+ const js=require('node:fs').readFileSync('src/web/js/downloads.js','utf8');
+ assert.match(js,/if\(!isAuthenticated\(\)\|\|location\.hash!=='#downloads'\)return/);
+ assert.equal((js.match(/if\(request!==generation\|\|!isAuthenticated\(\)\|\|location\.hash!=='#downloads'\)return/g)||[]).length,2);
+ assert.match(js,/function loadDownloadsIfVisible\(\)\{if\(location\.hash==='#downloads'\)load\(\);else\{generation\+\+;busy=false/);
+ assert.match(js,/Données précédentes conservées/);
+});
+
+test('successful direct download queues a refresh when a read is already running',()=>{
+ const js=require('node:fs').readFileSync('src/web/js/downloads.js','utf8');
+ assert.match(js,/if\(busy\)\{if\(afterMutation===true\)refreshQueued=true;return;\}/);
+ assert.match(js,/if\(refreshQueued\)\{refreshQueued=false;void load\(\);\}/);
+ assert.match(js,/void load\(true\)/);
+ assert.match(js,/generation\+\+;directGeneration\+\+;refreshQueued=false/);
+});

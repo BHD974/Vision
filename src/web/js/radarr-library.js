@@ -43,14 +43,14 @@ function renderLibrary(){
  const groups=rootGroups(libraryRoots,libraryMovies);
  if(!groups.some(g=>g.key===selectedRoot))selectedRoot=null;
  renderRootTabs(document.getElementById('movie-root-tabs'),groups,selectedRoot,key=>{selectedRoot=key;libraryPage=0;renderLibrary();});
- const scoped=libraryMovies.filter(m=>rootMatches(m,selectedRoot,groups));
+ const scoped=selectedRoot===null?libraryMovies:libraryMovies.filter(m=>rootMatches(m,selectedRoot,groups));
  const filtered=scoped.filter(m=>{
   const title=String(m.title||'').toLocaleLowerCase('fr');
   const q=String(m.quality||'').toLowerCase();
   const range=String(m.videoDynamicRange||'').toLowerCase();
-  return (codec==='all'||(m.hasFile&&String(movieCodecCategory(m))===codec))&&(upgrade==='all'||assessMovie(m).status===upgrade)&&(!dashboardMissingOnly||m.monitored===true)&&(!term||title.includes(term))&&(presence==='all'||!!m.hasFile===(presence==='present'))&&
+  return (codec==='all'||(m.hasFile&&String(movieCodecCategory(m))===codec))&&(!dashboardMissingOnly||m.monitored===true)&&(!term||title.includes(term))&&(presence==='all'||!!m.hasFile===(presence==='present'))&&
    (quality==='all'||(m.hasFile&&q.includes(quality)))&&(hdr==='all'||(m.hasFile&&(hdr==='dolby'?range.includes('dolby'):hdr==='hdr10'?range.includes('hdr10+'):range==='sdr')))&&
-   (imax==='all'||String(m.edition||'').toLowerCase().includes('imax'));
+   (imax==='all'||String(m.edition||'').toLowerCase().includes('imax'))&&(upgrade==='all'||assessMovie(m).status===upgrade);
  });
  const pages=Math.max(1,Math.ceil(filtered.length/pageSize));libraryPage=Math.min(libraryPage,pages-1);
  librarySummary.textContent=tr("library.radarr.pageSummary","Films · {count} / {total} · Page {page} / {pages}",{count:filtered.length,total:scoped.length,page:libraryPage+1,pages});
@@ -95,7 +95,7 @@ async function loadRadarrMovies(){
  if(!radarrLoaded)results.textContent=tr("library.feedback.loadingLibrary","Chargement de la bibliothèque…");
  else librarySummary.textContent=tr("library.feedback.refreshingRadarr","Actualisation Radarr en cours · données précédentes conservées.");
  try{
-  const response=await apiFetch('/api/radarr/movies',{credentials:'same-origin',cache:'no-store'});
+  const response=await apiFetch('/api/radarr/movies',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(60000)});
   const data=await response.json();
   if(!current())return;
   if(!response.ok)throw new Error(data.error||'Erreur de connexion');

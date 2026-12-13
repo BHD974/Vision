@@ -262,6 +262,7 @@ pub(super) fn history(data: &Value, offset: u64) -> Result<Value, ApiError> {
                 "title":v.get("title").and_then(Value::as_str),
                 "series":v.get("grandparentTitle").and_then(Value::as_str),
                 "type":playback_type(v),
+                "externalIds":super::history_ids::external_ids(v),
                 "accountId":v.get("accountID").and_then(Value::as_u64),
                 "user":v.pointer("/User/title").and_then(Value::as_str),
                 "posterId":history_poster_id(v),
@@ -294,7 +295,7 @@ pub(crate) async fn playback_history(
         .await
         .clone()
         .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Plex non configuré"))?;
-    let path=format!("/status/sessions/history/all?sort=viewedAt%3Adesc&X-Plex-Container-Start={}&X-Plex-Container-Size=50",offset);
+    let path=format!("/status/sessions/history/all?sort=viewedAt%3Adesc&X-Plex-Container-Start={}&X-Plex-Container-Size=50&includeGuids=1",offset);
     let mut page = history(&read(&s, &path, c.network_policy).await?, offset)?;
     super::history_art::enrich_accounts(&s, c.network_policy, &mut page).await;
     super::history_art::enrich_audio_history(&s, c.network_policy, &mut page).await;

@@ -13,9 +13,10 @@ pub(crate) mod context;
 mod extended;
 mod mcp;
 pub(crate) mod proposal;
+pub(crate) mod web_settings;
 
 const API_VERSION: &str = "v1";
-const SCOPES: [&str; 17] = [
+const SCOPES: [&str; 18] = [
     "status",
     "integrations",
     "libraries",
@@ -33,6 +34,7 @@ const SCOPES: [&str; 17] = [
     "propose",
     "portainer",
     "mcp",
+    "web",
 ];
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -70,12 +72,15 @@ pub(crate) struct GatewayState {
     activity: Mutex<Vec<AccessEvent>>,
     in_flight: Semaphore,
     approval_lock: Mutex<()>,
+    pub(crate) web: web_settings::WebState,
 }
 
 impl GatewayState {
     /// Initializes a disabled-by-default Gateway without reading the filesystem.
     pub(crate) fn new(file: PathBuf, settings: GatewaySettings) -> Self {
+        let web = web_settings::WebState::new(file.with_file_name("web-intelligence.enc"));
         Self {
+            web,
             settings: RwLock::new(settings),
             file,
             update_lock: Mutex::new(()),
@@ -87,11 +92,13 @@ impl GatewayState {
     }
 
     /// Loads persisted keys. Corrupt configuration fails closed rather than opening access.
-    pub(crate) async fn load(file: PathBuf) -> std::io::Result<Self> {
+    pub(crate) async fn load(file: PathBuf, token: &str) -> std::io::Result<Self> {
         let settings = crate::storage::json_file::JsonFile::<GatewaySettings>::new(file.clone())
             .load_or_default()
             .await?;
-        Ok(Self::new(file, settings))
+        let state = Self::new(file, settings);
+        state.web.load(token).await?;
+        Ok(state)
     }
 
     async fn persist(&self, candidate: GatewaySettings) -> Result<(), ApiError> {
@@ -166,7 +173,7 @@ mod tests {
             }],
         };
         state.persist(candidate).await.unwrap();
-        let restored = GatewayState::load(file).await.unwrap();
+        let restored = GatewayState::load(file, "test-admin-token").await.unwrap();
         {
             let settings = restored.settings.read().await;
             assert!(settings.enabled);

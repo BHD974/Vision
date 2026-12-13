@@ -17,6 +17,8 @@ use std::collections::BTreeMap;
 mod arr_batches;
 #[path = "arr_classify.rs"]
 mod arr_classify;
+#[path = "arr_coalesce.rs"]
+mod arr_coalesce;
 #[path = "arr_dispatch.rs"]
 mod arr_dispatch;
 #[path = "arr_history.rs"]
@@ -234,7 +236,9 @@ async fn scan_source(
     let mut candidates = Vec::new();
     let mut deferred: Option<(u64, &'static str)> = None;
     let mut series_ids = BTreeMap::new();
-    let mut sonarr_types = std::collections::BTreeMap::new();
+    let mut entity_ids = BTreeMap::new();
+    let mut entity_histories = BTreeMap::new();
+    let mut sonarr_types = BTreeMap::new();
     for event in &records {
         if event.id <= previous_id
             || event_timestamp(event.date.as_deref()).is_none_or(|t| t <= activation)
@@ -244,18 +248,31 @@ async fn scan_source(
         let Some(key) = import_identity(source, event) else {
             continue;
         };
-        let entity_history = match arr_history::entity_history(&client, source, event).await {
-            Ok(Some(history)) => history,
-            Ok(None) => continue,
-            Err(reason) => {
+        let entity_key = match source {
+            Source::Radarr => event.movie_id.map(|id| (id, 0)),
+            Source::Sonarr => event.series_id.zip(event.episode_id),
+            Source::Lidarr => event.artist_id.zip(event.album_id),
+        };
+        let Some(entity_key) = entity_key else {
+            continue;
+        };
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            entity_histories.entry(entity_key)
+        {
+            entry.insert(arr_history::entity_history(&client, source, event).await);
+        }
+        let entity_history = match entity_histories.get(&entity_key) {
+            Some(Ok(Some(history))) => history,
+            Some(Ok(None)) | None => continue,
+            Some(Err(reason)) => {
                 if deferred.is_none_or(|(id, _)| event.id < id) {
-                    deferred = Some((event.id, reason));
+                    deferred = Some((event.id, *reason));
                 }
                 continue;
             }
         };
         let Some(classification) =
-            arr_classify::classify(source, event, &entity_history, preferences.notify_upgrades)
+            arr_classify::classify(source, event, entity_history, preferences.notify_upgrades)
         else {
             continue;
         };
@@ -293,6 +310,7 @@ async fn scan_source(
         if let Some(series_id) = event.series_id.filter(|_| matches!(source, Source::Sonarr)) {
             series_ids.insert(event.id, series_id);
         }
+        entity_ids.insert(event.id, entity_key);
         candidates.push(RecentItem {
             id: key,
             title: arr_metadata::describe(
@@ -308,54 +326,15 @@ async fn scan_source(
             added_at: event.id,
         });
     }
-    candidates.sort_by_key(|event| event.added_at);
-    let mut processed = previous_id;
-    let mut sent = 0;
-    let mut complete = true;
-    let batch_size = if preferences.group_notifications {
-        usize::from(preferences.summary_items).clamp(1, MAX_BATCH)
-    } else {
-        1
-    };
-    for batch in arr_batches::batches(&candidates, batch_size, &series_ids) {
-        if sent + batch.len() > MAX_BATCH {
-            complete = false;
-            break;
-        }
-        let active = {
-            let _guard = c.notification_preferences_lock.lock().await;
-            preferences_file(c)
-                .load_or_default()
-                .await
-                .map_err(|_| "ARR preferences unavailable")?
-        };
-        if !active.enabled || !active.delivery_enabled || active != *preferences {
-            complete = false;
-            break;
-        }
-        let selected = arr_dispatch::reserve(c, &batch).await?;
-        let last = batch.last().map_or(processed, |event| event.added_at);
-        if selected.is_empty() {
-            processed = last;
-            continue;
-        }
-        sent += selected.len();
-        let (title, message) = arr_dispatch::localized_message(&selected, &language);
-        let outcome = if post_message(c, &title, &message, preferences.priority)
-            .await
-            .is_ok()
-        {
-            DeliveryOutcome::Confirmed
-        } else {
-            DeliveryOutcome::Uncertain
-        };
-        arr_dispatch::finish(c, &selected, outcome).await?;
-        processed = last;
-        if outcome == DeliveryOutcome::Uncertain {
-            complete = false;
-            break;
-        }
-    }
+    let complete = arr_dispatch::deliver(
+        c,
+        preferences,
+        candidates,
+        &entity_ids,
+        &series_ids,
+        &language,
+    )
+    .await?;
     let _guard = c.recent_plex_lock.lock().await;
     let mut latest = baseline_file(c)
         .load_or_default()
@@ -364,7 +343,7 @@ async fn scan_source(
     let entry = latest.sources.entry(name.to_owned()).or_default();
     if entry.activation == activation && entry.initialized {
         entry.last_event = entry.last_event.max({
-            let next = if complete { highest } else { processed };
+            let next = if complete { highest } else { previous_id };
             deferred.map_or(next, |(id, _)| next.min(id.saturating_sub(1)))
         });
         baseline_file(c)

@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn url_validation_rejects_untrusted_schemes_and_credentials() {
     assert!(valid_url("http://radarr:7878"));
-    assert!(valid_url("http://10.123.45.67:7878/"));
+    assert!(valid_url("http://192.168.50.10:7878/"));
     assert!(valid_url("http://radarr:7878/"));
     for value in [
         "file:///etc/passwd",
@@ -130,7 +130,7 @@ fn rejects_public_and_special_network_addresses() {
     ] {
         assert!(!allowed_ip(addr.parse().unwrap()), "accepted {addr}");
     }
-    assert!(allowed_ip("10.123.45.67".parse().unwrap()));
+    assert!(allowed_ip("192.168.50.10".parse().unwrap()));
     assert!(allowed_ip("172.18.0.5".parse().unwrap()));
 }
 #[test]
@@ -147,14 +147,46 @@ fn secure_cookie_requires_same_origin_https() {
     assert!(!secure_request(&headers));
 }
 #[test]
+fn origin_header_rejects_paths_queries_and_fragments_but_referer_accepts_paths() {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::HOST, "vision.example:443".parse().unwrap());
+    for invalid in [
+        "https://vision.example/private",
+        "https://vision.example/?token=hidden",
+        "https://vision.example/#fragment",
+        "https://vision.example@evil.example",
+        "null",
+    ] {
+        headers.insert(header::ORIGIN, invalid.parse().unwrap());
+        assert!(!origin_ok(&headers), "accepted invalid Origin: {invalid}");
+    }
+    headers.remove(header::ORIGIN);
+    headers.insert(
+        header::REFERER,
+        "https://vision.example/dashboard?tab=overview"
+            .parse()
+            .unwrap(),
+    );
+    assert!(origin_ok(&headers));
+    headers.insert(header::ORIGIN, "https://evil.example/".parse().unwrap());
+    assert!(!origin_ok(&headers), "Referer must not override Origin");
+}
+
+#[test]
 fn origin_checks_reject_cross_site_requests() {
     let mut headers = HeaderMap::new();
-    headers.insert(header::HOST, "10.123.45.67:8080".parse().unwrap());
-    headers.insert(header::ORIGIN, "http://10.123.45.67:8080".parse().unwrap());
+    headers.insert(header::HOST, "192.168.50.10:18765".parse().unwrap());
+    headers.insert(
+        header::ORIGIN,
+        "http://192.168.50.10:18765".parse().unwrap(),
+    );
     assert!(origin_ok(&headers));
-    headers.insert(header::ORIGIN, "http://evil.example:8080".parse().unwrap());
+    headers.insert(header::ORIGIN, "http://evil.example:18765".parse().unwrap());
     assert!(!origin_ok(&headers));
-    headers.insert(header::ORIGIN, "http://10.123.45.67:8081".parse().unwrap());
+    headers.insert(
+        header::ORIGIN,
+        "http://192.168.50.10:18766".parse().unwrap(),
+    );
     assert!(!origin_ok(&headers));
     headers.remove(header::ORIGIN);
     assert!(!origin_ok(&headers));
