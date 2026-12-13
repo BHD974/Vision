@@ -29,7 +29,7 @@ pub(crate) async fn notification_language(config: &crate::Shared) -> String {
     };
     selected
         .filter(|language| supported(language))
-        .unwrap_or("en")
+        .unwrap_or("fr")
         .to_owned()
 }
 

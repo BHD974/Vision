@@ -69,6 +69,10 @@ pub(crate) async fn gateway_module_js() -> ([(header::HeaderName, &'static str);
     )
 }
 
+#[path = "static_assets/web_intelligence.rs"]
+mod web_intelligence;
+pub(crate) use web_intelligence::web_intelligence_js;
+
 pub(crate) async fn dashboard_api_js() -> ([(header::HeaderName, &'static str); 1], &'static str) {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
@@ -250,7 +254,7 @@ pub(crate) async fn sonarr_library_js() -> ([(header::HeaderName, &'static str);
 
 #[path = "static_assets/approvals.rs"]
 mod approvals;
-pub(crate) use approvals::approvals_module_js;
+pub(crate) use approvals::{approval_link_js, approvals_module_js};
 #[path = "static_assets/module_visibility.rs"]
 mod module_visibility;
 pub(crate) use module_visibility::{account_js, module_visibility_js, music_artwork_js};

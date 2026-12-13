@@ -14,48 +14,9 @@ use axum::{
     response::Response,
 };
 
-async fn security_headers(request: Request, next: Next) -> Response {
-    const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; img-src 'self' https://image.tmdb.org https://artworks.thetvdb.com https://assets.fanart.tv https://cdn-images.dzcdn.net; object-src 'none'; frame-ancestors 'none'; base-uri 'none'";
-    let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        "content-security-policy",
-        axum::http::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
-    );
-    response.headers_mut().insert(
-        "x-content-type-options",
-        axum::http::HeaderValue::from_static("nosniff"),
-    );
-    response.headers_mut().insert(
-        "referrer-policy",
-        axum::http::HeaderValue::from_static("no-referrer"),
-    );
-    response
-}
-
-async fn check_origin(request: Request, next: Next) -> Result<Response, ApiError> {
-    if !matches!(
-        *request.method(),
-        Method::GET | Method::HEAD | Method::OPTIONS
-    ) && !origin_ok(request.headers())
-    {
-        return Err(error(StatusCode::FORBIDDEN, "Origine interdite"));
-    }
-    Ok(next.run(request).await)
-}
-
-async fn check_session(
-    State(config): State<Shared>,
-    request: Request,
-    next: Next,
-) -> Result<Response, ApiError> {
-    require_auth(request.headers(), &config).await?;
-    let mut response = next.run(request).await;
-    response.headers_mut().insert(
-        axum::http::header::CACHE_CONTROL,
-        axum::http::HeaderValue::from_static("no-store"),
-    );
-    Ok(response)
-}
+#[path = "app_security.rs"]
+mod app_security;
+use app_security::{check_origin, check_session, security_headers};
 
 fn public_routes() -> Router<Shared> {
     Router::new()
@@ -105,6 +66,7 @@ fn public_routes() -> Router<Shared> {
         .route("/web/js/gotify.js", get(gotify_module_js))
         .route("/web/js/portainer.js", get(diagnostics::portainer_js))
         .route("/web/js/approvals.js", get(approvals_module_js))
+        .route("/web/js/approval-link.js", get(approval_link_js))
         .route("/web/js/rdt.js", get(rdt_module_js))
         .route("/web/js/downloads.js", get(downloads_module_js))
         .route("/web/js/monitoring.js", get(monitoring_module_js))
@@ -126,6 +88,7 @@ fn public_routes() -> Router<Shared> {
         .route("/web/js/plex-history-artwork.js", get(plex_history_js))
         .route("/web/js/theme-studio.js", get(theme_studio_js))
         .route("/web/js/gateway.js", get(gateway_module_js))
+        .route("/web/js/web-intelligence.js", get(web_intelligence_js))
         .route("/web/js/console.js", get(diagnostics::console_module_js))
         .route("/web/js/tab-refresh.js", get(tab_refresh_js))
         .route(
@@ -168,9 +131,33 @@ fn protected_routes(config: Shared) -> Router<Shared> {
             "/api/settings/gateway/activity",
             get(gateway::admin::activity),
         )
+        .route(
+            "/api/settings/web-intelligence",
+            get(gateway::web_settings::status).post(gateway::web_settings::save),
+        )
         .merge(diagnostics::routes())
         .merge(ui_preferences::routes())
         .route("/api/approvals", get(gateway::approvals::list))
+        .route(
+            "/api/approvals/:id/preflight-arr",
+            get(gateway::approvals::preflight_arr),
+        )
+        .route(
+            "/api/approvals/:id/validate-arr-draft",
+            post(gateway::approvals::validate_arr_draft),
+        )
+        .route(
+            "/api/approvals/:id/execute-arr",
+            post(gateway::approvals::execute_arr),
+        )
+        .route(
+            "/api/approvals/:id/preflight-seerr",
+            get(gateway::approvals::preflight_seerr),
+        )
+        .route(
+            "/api/approvals/:id/execute-seerr",
+            post(gateway::approvals::execute_seerr),
+        )
         .route(
             "/api/approvals/:id/decision",
             post(gateway::approvals::decide),

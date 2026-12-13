@@ -1,4 +1,9 @@
-use super::{ensure_data, ledger_file, DeliveryOutcome, RecentItem, Shared};
+use super::super::super::post_message;
+use super::{
+    arr_batches, arr_coalesce, ensure_data, ledger_file, preferences_file, read_ledger,
+    DeliveryOutcome, NotificationPreferences, RecentItem, Shared, MAX_BATCH,
+};
+use std::collections::BTreeMap;
 
 pub(super) async fn reserve(
     c: &Shared,
@@ -35,6 +40,73 @@ pub(super) async fn finish(
     file.save(&ledger)
         .await
         .map_err(|_| "ARR ledger save failed")
+}
+
+pub(super) async fn deliver(
+    c: &Shared,
+    preferences: &NotificationPreferences,
+    mut candidates: Vec<RecentItem>,
+    entity_ids: &BTreeMap<u64, (u64, u64)>,
+    series_ids: &BTreeMap<u64, u64>,
+    language: &str,
+) -> Result<bool, &'static str> {
+    let mut sent = 0;
+    let mut complete = true;
+    let batch_size = if preferences.group_notifications {
+        usize::from(preferences.summary_items).clamp(1, MAX_BATCH)
+    } else {
+        1
+    };
+    let ledger = read_ledger(c).await?;
+    candidates.retain(|item| {
+        !ledger
+            .records
+            .get(&item.id)
+            .is_some_and(|record| record.added_at >= item.added_at)
+    });
+    let (representatives, originals) = arr_coalesce::coalesce(&candidates, entity_ids);
+    for batch in arr_batches::batches(&representatives, batch_size, series_ids) {
+        if sent + batch.len() > MAX_BATCH {
+            complete = false;
+            break;
+        }
+        let active = {
+            let _guard = c.notification_preferences_lock.lock().await;
+            preferences_file(c)
+                .load_or_default()
+                .await
+                .map_err(|_| "ARR preferences unavailable")?
+        };
+        if !active.enabled || !active.delivery_enabled || active != *preferences {
+            complete = false;
+            break;
+        }
+        let events: Vec<_> = batch
+            .iter()
+            .flat_map(|item| originals[&item.added_at].iter().cloned())
+            .collect();
+        let selected = reserve(c, &events).await?;
+        if selected.is_empty() {
+            continue;
+        }
+        let (messages, _) = arr_coalesce::coalesce(&selected, entity_ids);
+        sent += messages.len();
+        let (title, message) = localized_message(&messages, language);
+        let outcome = if post_message(c, &title, &message, preferences.priority)
+            .await
+            .is_ok()
+        {
+            DeliveryOutcome::Confirmed
+        } else {
+            DeliveryOutcome::Uncertain
+        };
+        finish(c, &selected, outcome).await?;
+        if outcome == DeliveryOutcome::Uncertain {
+            complete = false;
+            break;
+        }
+    }
+    Ok(complete)
 }
 
 fn spaced(body: &str) -> String {

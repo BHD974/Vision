@@ -157,7 +157,7 @@ pub(crate) async fn safe_deezer_client() -> Result<reqwest::Client, ApiError> {
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12))
-        .user_agent(concat!("Vision/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("ArrManager/", env!("CARGO_PKG_VERSION")))
         .resolve_to_addrs(HOST, &addresses)
         .build()
         .map_err(|_| {
@@ -200,7 +200,7 @@ pub(crate) async fn safe_musicbrainz_client() -> Result<reqwest::Client, ApiErro
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .user_agent(concat!(
-            "Vision/",
+            "ArrManager/",
             env!("CARGO_PKG_VERSION"),
             " (https://github.com/BHD974/Vision)"
         ))
@@ -213,6 +213,66 @@ pub(crate) async fn safe_musicbrainz_client() -> Result<reqwest::Client, ApiErro
             )
         })
 }
+
+/// Only preapproved Wikimedia hosts may receive external, credential-free reads.
+pub(crate) fn wikimedia_host_allowed(host: &str) -> bool {
+    matches!(
+        host,
+        "en.wikipedia.org"
+            | "fr.wikipedia.org"
+            | "es.wikipedia.org"
+            | "it.wikipedia.org"
+            | "de.wikipedia.org"
+            | "www.wikidata.org"
+    )
+}
+
+/// Resolve and pin every Wikimedia connection; reject private or mixed DNS.
+pub(crate) async fn safe_wikimedia_client(host: &str) -> Result<reqwest::Client, ApiError> {
+    if !wikimedia_host_allowed(host) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Wikimedia : domaine interdit",
+        ));
+    }
+    let addresses: Vec<SocketAddr> =
+        tokio::time::timeout(Duration::from_secs(4), tokio::net::lookup_host((host, 443)))
+            .await
+            .map_err(|_| error(StatusCode::BAD_GATEWAY, "Wikimedia : DNS expiré"))?
+            .map_err(|_| error(StatusCode::BAD_GATEWAY, "Wikimedia : DNS indisponible"))?
+            .collect();
+    if addresses.is_empty()
+        || addresses
+            .iter()
+            .any(|address| !public_metadata_ip(address.ip()))
+    {
+        return Err(error(
+            StatusCode::BAD_GATEWAY,
+            "Wikimedia : adresse refusée",
+        ));
+    }
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .user_agent(concat!(
+            "Vision/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/BHD974/Vision)"
+        ))
+        .resolve_to_addrs(host, &addresses)
+        .build()
+        .map_err(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Client Wikimedia indisponible",
+            )
+        })
+}
+
+#[path = "network/providers.rs"]
+mod providers;
+pub(crate) use providers::safe_catalog_client;
 
 fn public_metadata_ip(address: IpAddr) -> bool {
     match address {
@@ -251,7 +311,7 @@ mod musicbrainz_network_tests {
         for address in [
             "127.0.0.1",
             "10.0.0.1",
-            "10.123.45.1",
+            "192.168.1.1",
             "169.254.169.254",
             "100.100.100.200",
             "198.18.0.1",
@@ -263,11 +323,42 @@ mod musicbrainz_network_tests {
             "64:ff9b::a00:1",
             "2001:db8::1",
             "2002:a00:1::1",
-            "::10.123.45.1",
+            "::192.168.1.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "198.19.255.254",
+            "224.0.0.1",
+            "240.0.0.1",
+            "::ffff:169.254.169.254",
         ] {
             assert!(!public_metadata_ip(address.parse().unwrap()), "{address}");
         }
         assert!(public_metadata_ip("8.8.8.8".parse().unwrap()));
         assert!(public_metadata_ip("2606:4700:4700::1111".parse().unwrap()));
+    }
+}
+
+#[cfg(test)]
+#[path = "network_private_tests.rs"]
+mod private_network_tests;
+
+#[cfg(test)]
+mod wikimedia_network_tests {
+    use super::*;
+
+    #[test]
+    fn wikimedia_hosts_are_an_exact_allowlist() {
+        assert!(wikimedia_host_allowed("fr.wikipedia.org"));
+        assert!(wikimedia_host_allowed("www.wikidata.org"));
+        for host in [
+            "localhost",
+            "127.0.0.1",
+            "en.wikipedia.org.attacker.invalid",
+            "api.wikimedia.org",
+            "wikidata.org",
+            "metadata.google.internal",
+        ] {
+            assert!(!wikimedia_host_allowed(host), "{host}");
+        }
     }
 }

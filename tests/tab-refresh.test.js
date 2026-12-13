@@ -164,3 +164,26 @@ test('a skipped unauthenticated read does not consume cooldown',async()=>{
  authorized=true;refresh.open('#compte');refresh.open('#dashboard');await tick();
  assert.equal(count,1);
 });
+
+ test('rapid navigation between pages sharing a catalog keeps the scheduled read',async()=>{
+ const calls=[];
+ const read=()=>calls.push('radarr');
+ const refresh=createTabRefresh(()=>true,{dashboard:{radarr:read},bibliotheque:{radarr:read}});
+ refresh.open('#dashboard');refresh.open('#bibliotheque');await tick();
+ assert.deepEqual(calls,['radarr']);
+ });
+
+test('dashboard intelligence uses the shared page scheduler',()=>{
+ const entry=require('node:fs').readFileSync('src/web/entry.js','utf8');
+ assert.match(entry,/dashboard:\{[^\n]*intelligence:loadIntelligence/);
+ assert.doesNotMatch(entry,/void loadIntelligence\(\)/);
+});
+
+test('navigation while unauthenticated resets stale page and permits same-page reload after login',async()=>{
+ let authorized=true,calls=0;
+ const refresh=createTabRefresh(()=>authorized,{dashboard:{read:()=>{calls++;}}});
+ refresh.open('#dashboard');await tick();assert.equal(calls,1);
+ authorized=false;refresh.open('#dashboard');
+ authorized=true;refresh.open('#dashboard');await tick();
+ assert.equal(calls,2);
+});

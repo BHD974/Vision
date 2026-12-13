@@ -12,7 +12,9 @@ mod destinations;
 mod intent;
 pub(crate) use account::account;
 pub(crate) use destinations::list_destinations;
-pub(crate) use intent::{create_request, diagnostic_guards, validate_intent};
+pub(crate) use intent::{
+    create_request, diagnostic_guards, require_confirmation, validate_intent, RequestIntent,
+};
 
 use crate::{
     arr_client::{ArrClient, ReadErrors},

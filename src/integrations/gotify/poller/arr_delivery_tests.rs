@@ -55,7 +55,7 @@ async fn fake_servers(
                     async move {
                         if headers.get("x-gotify-key").and_then(|v| v.to_str().ok())
                             != Some("test-token")
-                            || body["title"] != "Vision · New movie"
+                            || body["title"] != "Vision · Nouveau film"
                             || !body["message"]
                                 .as_str()
                                 .is_some_and(|s| s.contains("Après"))
@@ -206,10 +206,11 @@ async fn interrupted_send_is_reported_uncertain_without_retry() {
 }
 
 #[tokio::test]
-async fn opted_in_upgrades_and_new_movies_use_distinct_titles() {
+async fn unsent_new_movie_and_upgrade_are_coalesced() {
     let dir = test_dir("upgrade-routing");
     tokio::fs::create_dir_all(&dir).await.unwrap();
     let scans = Arc::new(AtomicUsize::new(0));
+    let history_reads = Arc::new(AtomicUsize::new(0));
     let titles = Arc::new(tokio::sync::Mutex::new(Vec::<String>::new()));
     let app = Router::new()
         .route(
@@ -240,12 +241,19 @@ async fn opted_in_upgrades_and_new_movies_use_distinct_titles() {
         )
         .route(
             "/api/v3/history/movie",
-            get(|| async {
-                Json(json!([
-                    {"id":2,"movieId":2,"eventType":"downloadFolderImported","data":{"fileId":"12"}},
-                    {"id":3,"movieId":2,"eventType":"movieFileDeleted","data":{"reason":"Upgrade"}},
-                    {"id":4,"movieId":2,"eventType":"downloadFolderImported","data":{"fileId":"13"}}
-                ]))
+            get({
+                let history_reads = history_reads.clone();
+                move || {
+                    let history_reads = history_reads.clone();
+                    async move {
+                        history_reads.fetch_add(1, Ordering::SeqCst);
+                        Json(json!([
+                            {"id":2,"movieId":2,"eventType":"downloadFolderImported","data":{"fileId":"12"}},
+                            {"id":3,"movieId":2,"eventType":"movieFileDeleted","data":{"reason":"Upgrade"}},
+                            {"id":4,"movieId":2,"eventType":"downloadFolderImported","data":{"fileId":"13"}}
+                        ]))
+                    }
+                }
             }),
         )
         .route(
@@ -270,10 +278,14 @@ async fn opted_in_upgrades_and_new_movies_use_distinct_titles() {
     preferences_file(&state).save(&prefs).await.unwrap();
     arr::scan(&state, &prefs).await.unwrap();
     arr::scan(&state, &prefs).await.unwrap();
-    assert_eq!(
-        *titles.lock().await,
-        vec!["Vision · New movie", "Vision · Movie upgraded"]
-    );
+    assert_eq!(*titles.lock().await, vec!["Vision · Nouveau film"]);
+    assert_eq!(history_reads.load(Ordering::SeqCst), 1);
+    let ledger = arr::read_ledger(&state).await.unwrap();
+    for id in ["radarr:2", "radarr:4"] {
+        assert_eq!(ledger.records[id].outcome, DeliveryOutcome::Confirmed);
+    }
+    arr::scan(&state, &prefs).await.unwrap();
+    assert_eq!(titles.lock().await.len(), 1);
     task.abort();
     tokio::fs::remove_dir_all(dir).await.unwrap();
 }

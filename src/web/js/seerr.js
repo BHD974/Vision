@@ -1,5 +1,5 @@
 import {translate as tr} from './i18n.js';
-import { apiFetch } from '../api.js';
+import { readApiJson } from '../api.js';
 
 export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = () => {}) {
  const el = id => document.getElementById(id);
@@ -16,12 +16,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   mediaReads.set(key,promise);
   return promise;
  }
- async function read(path, options = {}) {
-  const response = await apiFetch(path, {credentials:'same-origin',cache:'no-store',...options});
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || tr('seerr.message.seerrUnavailable','Service Seerr indisponible'));
-  return data;
- }
+ const read = (path, options = {}) => readApiJson(path, options, () => tr('seerr.message.seerrUnavailable','Service Seerr indisponible'));
  const post = (path, body) => read(path, {
   method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
  });
@@ -136,7 +131,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
    if(current(g)&&revision===searchRevision)el('seerr-search-status').textContent=error.message;
   } finally {if(current(g)&&revision===searchRevision)el('seerr-search-button').disabled=false;}
  }
- async function preview(item, feedback=el('seerr-search-status'), stillCurrent=()=>true) {
+ async function preview(item, feedback=el('seerr-search-status'), stillCurrent=()=>true, approvalId=null) {
   if(!isAuthenticated())return false;
   if(requestBusy||el('seerr-save').disabled||el('seerr-confirm-dialog').open){
    feedback.textContent=tr('interface.feedback.busySeerr',"Une vérification Seerr est déjà en cours ou la configuration est momentanément indisponible.");
@@ -165,7 +160,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
    const animeIndex=item.discoveryCategory==='anime'?choices.findIndex(d=>d.isAnimeDefault===true):-1;
    const index=animeIndex>=0?animeIndex:choices.findIndex(d=>d.isDefault===true);
    if(index>=0&&Array.from(select.options).some(option=>option.value===String(index)))select.value=String(index);
-   pending={intent,accountId:data.accountId,destinations:destinations.destinations};
+   pending={intent,accountId:data.accountId,destinations:destinations.destinations,approvalId,stillCurrent};
    el('seerr-confirm-media').textContent=(item.title||'Média')+' · '+(item.mediaType==='tv'?tr("discovery.dynamic.tvFull","Série complète"):'Film')+(item.overview?' — '+item.overview:'');
    el('seerr-confirm-account').textContent=tr("seerr.display.account","Demande effectuée via le compte Seerr : {account}",{account:data.accountDisplayName||'#'+data.accountId});
    el('seerr-confirm-status').textContent=tr("seerr.display.checked","Disponibilité vérifiée : aucune demande existante détectée pour ce format. Aucun envoi sans confirmation.");
@@ -179,6 +174,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
  }
  async function submitRequest() {
   if(!isAuthenticated()||requestBusy||!pending||!el('seerr-confirm-dialog').open||el('seerr-save').disabled)return;
+  if (!pending.stillCurrent()) { pending=null; el('seerr-confirm-dialog').close(); return; }
   const selection=el('seerr-confirm-destination');
   const destination=pending.destinations?.[Number(selection.value)];
   if(!selection.value||!destination||!Number.isSafeInteger(destination.serverId)||destination.serverId<0||typeof destination.rootFolder!=='string'){
@@ -190,18 +186,36 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   el('seerr-confirm-submit').disabled=true;
   el('seerr-confirm-status').textContent=tr("library.feedback.sendingRequest","Envoi de la demande…");
   try {
-   const data=await post('/api/seerr/request',{
+   if(chosen.approvalId){
+    const check=await read('/api/approvals/'+encodeURIComponent(chosen.approvalId)+'/preflight-seerr');
+    if(!current(g)||!chosen.stillCurrent())return;
+    const target=check.target;
+    if(check.proposalId!==chosen.approvalId||check.readyForHumanConfirmation!==true||
+       check.humanSessionRequired!==true||check.gatewayExecutionAllowed!==false||
+       check.reviewPhase!=='approved_not_executed'||!target||
+       target.source!=='tmdb'||!Number.isSafeInteger(target.externalId)||
+       target.externalId<=0||target.externalId!==chosen.intent.mediaId||
+       (target.mediaType==='series'?'tv':target.mediaType)!==chosen.intent.mediaType){
+     throw Error(tr('approvals.i18n.notExecutable','Cette proposition ne peut pas être exécutée.'));
+    }
+   }
+   const data=await post(chosen.approvalId ? '/api/approvals/'+encodeURIComponent(chosen.approvalId)+'/execute-seerr' : '/api/seerr/request',{
     ...chosen.intent,serverId:destination.serverId,rootFolder:destination.rootFolder,confirmation:{accountId:chosen.accountId,accepted:true}
    });
    if(!current(g))return;
-   if(data.submitted!==true)throw Error(tr('seerr.message.seerrConfirmationUnclear','Confirmation Seerr incertaine.'));
+   const result=chosen.approvalId ? {submitted:data.execution?.state==='submitted',requestId:data.execution?.requestId} : data;
+   if(result.submitted!==true)throw Error(tr('seerr.message.seerrConfirmationUnclear','Confirmation Seerr incertaine.'));
    el('seerr-confirm-dialog').close();
-   el('seerr-search-status').textContent=tr('seerr.requestSaved',"Demande enregistrée (#{id}).",{id:data.requestId});
+   el('seerr-search-status').textContent=tr('seerr.requestSaved',"Demande enregistrée (#{id}).",{id:result.requestId});
    invalidateRequests();
    void loadSeerrRequests();
    onSubmitted(chosen.intent);
+   if(chosen.approvalId) document.dispatchEvent(new Event('vision:approval-executed'));
   } catch (error) {
-   if(current(g))el('seerr-confirm-status').textContent=error.message+tr('seerr.message.checkRequestsBeforeRetrying',' Vérifie les demandes avant une nouvelle tentative.');
+   if(current(g)){
+    el('seerr-confirm-status').textContent=error.message+tr('seerr.message.checkRequestsBeforeRetrying',' Vérifie les demandes avant une nouvelle tentative.');
+    if(chosen.approvalId) document.dispatchEvent(new Event('vision:approval-executed'));
+   }
   } finally {if(current(g)){requestBusy=false;el('seerr-confirm-submit').disabled=false;}}
  }
  async function loadRecentlyAdded(g,revision) {
@@ -289,5 +303,16 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   }
   return preview(item,feedback,stillCurrent);
  }
- return {clearSeerrPrivateData,loadSeerrSettingsStatus,loadSeerrRequests,previewDiscoveryMedia};
+ function previewApprovedMedia(item,feedback,stillCurrent) {
+  const t=item?.input?.target;
+  if(item?.status!=='approved'||item.executionAttemptedAt!=null||item.executionRequestId!=null||
+     item.input?.kind!=='seerr_request'||t?.source!=='tmdb'||
+     !['movie','series'].includes(t.mediaType)||!Number.isSafeInteger(t.externalId)||
+     t.externalId<=0||!Number.isFinite(item.expiresAt)||item.expiresAt<=Date.now()/1000){
+   feedback.textContent=tr('approvals.i18n.notExecutable','Cette proposition ne peut pas être exécutée.');
+   return false;
+  }
+  return preview({mediaType:t.mediaType==='series'?'tv':'movie',id:t.externalId,title:item.input.title+' · TMDb #'+t.externalId},feedback,stillCurrent,item.id);
+ }
+ return {clearSeerrPrivateData,loadSeerrSettingsStatus,loadSeerrRequests,previewDiscoveryMedia,previewApprovedMedia};
 }

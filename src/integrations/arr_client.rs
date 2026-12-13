@@ -144,32 +144,16 @@ impl<'a> ArrClient<'a> {
 
     /// Parses a successful ARR response without buffering unlimited data.
     pub(crate) async fn parse_json_response<T: DeserializeOwned>(
-        mut response: reqwest::Response,
+        response: reqwest::Response,
         messages: ReadErrors,
     ) -> Result<T, ApiError> {
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_ARR_JSON_BYTES as u64)
-        {
-            return Err(error(
-                StatusCode::BAD_GATEWAY,
-                "Réponse ARR trop volumineuse",
-            ));
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| error(StatusCode::BAD_GATEWAY, messages.transport))?
-        {
-            if bytes.len().saturating_add(chunk.len()) > MAX_ARR_JSON_BYTES {
-                return Err(error(
-                    StatusCode::BAD_GATEWAY,
-                    "Réponse ARR trop volumineuse",
-                ));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = crate::http::bounded_body(
+            response,
+            MAX_ARR_JSON_BYTES,
+            || error(StatusCode::BAD_GATEWAY, "Réponse ARR trop volumineuse"),
+            || error(StatusCode::BAD_GATEWAY, messages.transport),
+        )
+        .await?;
         serde_json::from_slice(&bytes).map_err(|_| error(StatusCode::BAD_GATEWAY, messages.json))
     }
 

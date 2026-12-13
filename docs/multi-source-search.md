@@ -23,7 +23,7 @@
 - Downloads are **always manually selected and confirmed** by the user. Radarr/Sonarr decide how to handle the downloaded file and whether it replaces an existing copy. Do not add duplicate-file checks in ARR Manager.
 - For torrents, a known zero-seeder result remains ineligible for grab. Preserve the existing manual ability to select releases Radarr marks rejected for profile/score reasons.
 
-## Current implementation 
+## Current implementation in draft PR #12
 
 - Encrypted Prowlarr configuration and connection test.
 - Read-only Prowlarr movie search, with repeat observations deduplicated by source record and distinct releases retained.

@@ -10,6 +10,27 @@ pub(super) fn media_id(item: &Value) -> Option<String> {
     Some(id.to_string())
 }
 
+/// Only public provider identifiers are allowed in projected history.
+pub(super) fn external_ids(item: &Value) -> Vec<&str> {
+    item.get("Guid")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.get("id").and_then(Value::as_str))
+        .filter(|id| {
+            ["tmdb://", "tvdb://", "imdb://"].iter().any(|prefix| {
+                id.strip_prefix(prefix).is_some_and(|value| {
+                    !value.is_empty()
+                        && value.len() <= 80
+                        && value.is_ascii()
+                        && value.bytes().all(|c| c.is_ascii_alphanumeric())
+                })
+            })
+        })
+        .take(8)
+        .collect()
+}
+
 /// Preserves a provider history event key, including valid numeric identifiers.
 pub(super) fn event_id(item: &Value) -> Option<String> {
     match item.get("historyKey")? {

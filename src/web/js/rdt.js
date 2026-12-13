@@ -1,5 +1,5 @@
 import {translate as tr,currentLocale} from './i18n.js';
-import { apiFetch } from '../api.js';
+import { readApiJson } from '../api.js';
 
 export function createRdt(isAuthenticated, service='rdt', label='RDT-Client') {
  const path='/api/settings/'+service;
@@ -7,12 +7,7 @@ export function createRdt(isAuthenticated, service='rdt', label='RDT-Client') {
  const el = id => document.getElementById(service+'-'+id);
  let generation = 0, settingsRequest = 0;
  const current = g => isAuthenticated() && generation === g;
- async function read(path, options = {}) {
-  const response = await apiFetch(path, {credentials:'same-origin',cache:'no-store',...options});
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || label+' indisponible');
-  return data;
- }
+ const read = (path, options = {}) => readApiJson(path, options, () => label+' indisponible');
  function clearRdtPrivateData() {
   ++generation; ++settingsRequest;
   for (const id of ['url','user','password']) el(id).value = '';

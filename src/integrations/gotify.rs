@@ -96,6 +96,17 @@ async fn probe(settings: &RadarrSettings, policy: NetworkPolicy) -> Result<(), A
     Ok(())
 }
 
+/// Verifies only the configured Gotify server version; does not send notifications or a token.
+pub(crate) async fn gateway_probe(c: &Shared) -> Result<(), ApiError> {
+    let settings = c
+        .gotify
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Gotify non configuré"))?;
+    probe(&settings, c.network_policy).await
+}
+
 /// Returns Gotify configuration status without exposing its application token.
 pub(crate) async fn status(State(c): State<Shared>) -> Json<Value> {
     integration_settings::integration_settings_status(&c, Service::Gotify).await

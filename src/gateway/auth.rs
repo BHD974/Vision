@@ -35,6 +35,35 @@ fn required_scope(path: &str, method: &axum::http::Method) -> Option<&'static st
     }
 }
 
+fn authorized_scopes<'a>(
+    settings: &'a GatewaySettings,
+    id: &str,
+    scope: &str,
+    token_hash: &str,
+) -> Option<&'a [String]> {
+    if !settings.enabled {
+        return None;
+    }
+    settings
+        .keys
+        .iter()
+        .find(|key| {
+            key.id == id
+                && !key.revoked
+                && crate::security::session::constant_time_eq(
+                    key.token_sha256.as_bytes(),
+                    token_hash.as_bytes(),
+                )
+                && key.scopes.iter().any(|allowed| allowed == scope)
+        })
+        .map(|key| key.scopes.as_slice())
+}
+
+#[cfg(test)]
+fn key_still_authorized(settings: &GatewaySettings, id: &str, scope: &str) -> bool {
+    authorized_scopes(settings, id, scope, &digest_token("test-only-token")).is_some()
+}
+
 /// Rejects sessions and the administrator token: only independent Gateway keys are accepted.
 pub(super) async fn authorize(
     State(c): State<Shared>,
@@ -90,10 +119,6 @@ async fn authorize_inner(
         ));
     }
     let id = key.id.clone();
-    request
-        .extensions_mut()
-        .insert(GrantedScopes(key.scopes.clone()));
-    request.extensions_mut().insert(GrantedOrigin(id.clone()));
     drop(settings);
 
     let now = crate::security::session::now();
@@ -118,6 +143,14 @@ async fn authorize_inner(
             "Gateway occupée, réessayer ultérieurement",
         )
     })?;
+    // Recheck after rate limiting and permit acquisition: revocation may race those awaits.
+    let settings = c.gateway.settings.read().await;
+    let current_scopes = authorized_scopes(&settings, &id, scope, &hash)
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "Clé Gateway révoquée"))?;
+    request
+        .extensions_mut()
+        .insert(GrantedScopes(current_scopes.to_vec()));
+    request.extensions_mut().insert(GrantedOrigin(id.clone()));
     {
         let mut activity = c.gateway.activity.lock().await;
         activity.push(AccessEvent {
@@ -130,12 +163,40 @@ async fn authorize_inner(
             activity.drain(..excess);
         }
     }
+    // The final authorization check is complete; do not hold the settings
+    // read lock across an external Gateway request or its downstream awaits.
+    drop(settings);
     Ok(next.run(request).await)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn final_authorization_uses_current_tool_scopes() {
+        let mut settings = GatewaySettings {
+            enabled: true,
+            mcp_enabled: true,
+            keys: vec![GatewayKey {
+                id: "key-1".into(),
+                label: "Test".into(),
+                token_sha256: digest_token("test-only-token"),
+                scopes: vec!["mcp".into(), "propose".into()],
+                created_at: 1,
+                revoked: false,
+            }],
+        };
+        let initial =
+            authorized_scopes(&settings, "key-1", "mcp", &digest_token("test-only-token"))
+                .unwrap()
+                .to_vec();
+        settings.keys[0].scopes.retain(|scope| scope != "propose");
+        let current =
+            authorized_scopes(&settings, "key-1", "mcp", &digest_token("test-only-token")).unwrap();
+        assert!(initial.iter().any(|scope| scope == "propose"));
+        assert!(!current.iter().any(|scope| scope == "propose"));
+    }
+
     #[test]
     fn scopes_are_bounded_and_methods_do_not_expose_execution() {
         assert_eq!(
@@ -164,3 +225,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "auth_revocation_tests.rs"]
+mod revocation_tests;

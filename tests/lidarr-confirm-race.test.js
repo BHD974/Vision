@@ -29,7 +29,8 @@ test('stale Lidarr validation cannot re-enable add after profile changes or dial
  const respond=data=>({ok:true,json:async()=>data});
  const artist={artistName:'Example',foreignArtistId:'12345678-1234-1234-1234-123456789abc',alreadyAdded:false};
  let releaseValidation=null,validationCalls=0,addCalls=0;
- globalThis.__lidarrTestApiFetch=async url=>{
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async url=>{
   if(url==='/api/settings/lidarr')return respond({configured:true,url:'http://lidarr:8686'});
   if(url.startsWith('/api/lidarr/artists/search?'))return respond({results:[artist]});
   if(url==='/api/lidarr/options')return respond({
@@ -51,10 +52,8 @@ test('stale Lidarr validation cannot re-enable add after profile changes or dial
  };
  try{
   const i18nUrl=require('node:url').pathToFileURL(path.resolve(__dirname,'../src/web/js/i18n.js')).href;
-  const moduleSource=source.replace("'./i18n.js'",JSON.stringify(i18nUrl)).replace(
-   "import { apiFetch } from '../api.js';",
-   'const apiFetch=globalThis.__lidarrTestApiFetch;'
-  );
+  const apiUrl=require('node:url').pathToFileURL(path.resolve(__dirname,'../src/web/api.js')).href;
+  const moduleSource=source.replace("'./i18n.js'",JSON.stringify(i18nUrl)).replace("'../api.js'",JSON.stringify(apiUrl));
   const url='data:text/javascript,'+encodeURIComponent(moduleSource);
   const {createLidarr}=await import(url);
   const component=createLidarr(()=>true,()=>{});
@@ -91,7 +90,7 @@ test('stale Lidarr validation cannot re-enable add after profile changes or dial
   await listeners.get('lidarr-confirm-button:click')();
   assert.equal(addCalls,0);
  }finally{
-  delete globalThis.__lidarrTestApiFetch;
+  globalThis.fetch=originalFetch;
   delete globalThis.document;
   delete globalThis.Option;
  }

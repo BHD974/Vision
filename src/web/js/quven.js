@@ -1,5 +1,5 @@
 import {translate as tr,currentLocale} from './i18n.js';
-import { apiFetch } from '../api.js';
+import { readApiJson } from '../api.js';
 
 import { historyRow, renderHistory, libraryRow, setRefreshLoading, monitoringSession, monitoringHistory } from './dom.js';
 const HISTORY_PAGE_SIZE = 50;
@@ -13,12 +13,7 @@ export function createQuven(isAuthenticated) {
  function text(id, value) {
   document.getElementById(id).textContent = value;
  }
- async function read(path, options = {}) {
-  const response = await apiFetch(path, { credentials: 'same-origin', cache: 'no-store', ...options });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || tr('quven.review.unavailable',"Quven indisponible"));
-  return data;
- }
+ const read = (path, options = {}) => readApiJson(path, options, () => tr('quven.review.unavailable',"Quven indisponible"));
  function addRow(target, title, detail, posterUrl = null) {
   target.append(historyRow(title, detail, posterUrl));
  }

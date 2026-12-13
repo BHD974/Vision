@@ -66,20 +66,34 @@ export function downloadRows(data,view){
    }
   }
  }
+ const historyBySource=new Map();
+ for(const group of list(data.history)){
+  if(historyBySource.has(group.source))continue;
+  const events=new Map();
+  for(const event of list(group.items))if(!events.has(event.id))events.set(event.id,event);
+  historyBySource.set(group.source,events);
+ }
  const historical=new Map();
  for(const link of list(data.historyCorrelations)){
   if(link.state!=='matched'||!link.torrentId)continue;
-  const event=list(list(data.history).find(x=>x.source===link.source)?.items).find(x=>x.id===link.queueId);
+  const event=historyBySource.get(link.source)?.get(link.queueId);
   if(!event)continue;
   const mediaId=link.source==='radarr'?event.movieId:event.seriesId;
   if(!Number.isSafeInteger(mediaId)||mediaId<=0)continue;
   if(!historical.has(link.torrentId))historical.set(link.torrentId,[]);
   historical.get(link.torrentId).push({source:link.source,mediaId});
  }
+ const posterAssociations=new Map();
+ for(const association of list(data.posterAssociations)){
+  const key=association.torrentId;
+  if(key!==key)continue;
+  if(!posterAssociations.has(key))posterAssociations.set(key,[]);
+  posterAssociations.get(key).push({source:association.source,mediaId:association.mediaId});
+ }
  for(const item of list(data.rdt?.items)){
   const linked=groups.get(item.torrentId)||[];
   groups.delete(item.torrentId);
-  rows.push({source:'rdt',transferState:item.state,title:item.title||tr('downloads.unknownTitle','Titre indisponible'),detail:stateLabel(item.state)+(item.completed?' · '+tr('downloads.localComplete','transfert local terminé'):' · '+tr('downloads.localUnconfirmed','fin locale non confirmée'))+(item.manualImportOnly?' · '+tr('downloads.manualOnly','special — import manuel uniquement'):''),progress:item.completed===true?100:finite(item.providerProgressPercent)&&item.providerProgressPercent<=100?item.providerProgressPercent:null,localCompleted:item.completed===true,providerProgress:finite(item.providerProgressPercent)&&item.providerProgressPercent<=100?item.providerProgressPercent:null,size:item.sizeBytes,speed:item.providerSpeedBytesPerSecond,category:item.category,posterAssociations:[...(historical.get(item.torrentId)||[]),...list(data.posterAssociations).filter(x=>x.torrentId===item.torrentId).map(x=>({source:x.source,mediaId:x.mediaId}))],linked});
+  rows.push({source:'rdt',transferState:item.state,title:item.title||tr('downloads.unknownTitle','Titre indisponible'),detail:stateLabel(item.state)+(item.completed?' · '+tr('downloads.localComplete','transfert local terminé'):' · '+tr('downloads.localUnconfirmed','fin locale non confirmée'))+(item.manualImportOnly?' · '+tr('downloads.manualOnly','special — import manuel uniquement'):''),progress:item.completed===true?100:finite(item.providerProgressPercent)&&item.providerProgressPercent<=100?item.providerProgressPercent:null,localCompleted:item.completed===true,providerProgress:finite(item.providerProgressPercent)&&item.providerProgressPercent<=100?item.providerProgressPercent:null,size:item.sizeBytes,speed:item.providerSpeedBytesPerSecond,category:item.category,posterAssociations:[...(historical.get(item.torrentId)||[]),...(posterAssociations.get(item.torrentId)||[])],linked});
  }
  for(const linked of groups.values())rows.push(...linked);
  for(const {source,item} of torrents){
@@ -118,9 +132,13 @@ export function downloadSummary(data){
  }
  return {...counts,providerSpeed:knownSpeed?providerSpeed:null,partial:['radarr','sonarr'].some(x=>!['ok','unconfigured'].includes(data[x]?.availability))||!['ok','unconfigured'].includes(data.whisparr?.availability??'unconfigured')||!['ok','unconfigured'].includes(data.rdt?.state)||!['ok','unconfigured'].includes(data.qbittorrent?.state??'unconfigured')||!['ok','unconfigured'].includes(data.downloadStation?.state??'unconfigured')||!['ok','unconfigured'].includes(data.transmission?.state??'unconfigured')};
 }
+// Search strings are built only for rows that pass the source filter.
+function downloadSearchText(row){
+ return [row.title,row.detail,row.category,...(row.linked||[]).map(x=>x.title+' '+x.detail)].join(' ').toLocaleLowerCase('fr');
+}
 export function createDownloads(isAuthenticated,readCatalog=()=>({})){
  const el=id=>document.getElementById('downloads-'+id);
- let data=null,page=0,generation=0,busy=false,directBusy=false,directGeneration=0;
+ let data=null,activeRows=[],historyRows=[],searchText=new WeakMap(),page=0,generation=0,busy=false,directBusy=false,directGeneration=0,refreshQueued=false;
  const node=(tag,text)=>{const element=document.createElement(tag);element.textContent=text;return element;};
  function render(){
   el('items').replaceChildren();el('sources').replaceChildren();
@@ -141,15 +159,15 @@ export function createDownloads(isAuthenticated,readCatalog=()=>({})){
   const source=sourceSelect.value,query=el('search').value.trim().toLocaleLowerCase('fr');
   const sources=configuredSources;
   for(const item of sources)el('sources').append(node('span',(labels[item.source]||item.source)+' : '+availabilityLabel(item.availability)));
-  const rows=downloadRows(data,view).filter(row=>(source==='all'||row.source===source||row.linked?.some(x=>x.source===source))&&[row.title,row.detail,row.category,...(row.linked||[]).map(x=>x.title+' '+x.detail)].join(' ').toLocaleLowerCase('fr').includes(query));
+  const rows=(view==='history'?historyRows:activeRows).filter(row=>(source==='all'||row.source===source||row.linked?.some(x=>x.source===source))&&(!query||searchText.get(row).includes(query)));
   const pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));page=Math.min(page,pages-1);
+  const catalog=readCatalog();
   for(const row of rows.slice(page*PAGE_SIZE,(page+1)*PAGE_SIZE)){
    const card=node('article','');card.className='download-row';
-   const catalog=readCatalog();
-   const posters=[downloadPoster(row,catalog)].filter(Boolean);
+   const poster=downloadPoster(row,catalog);
    const fallback=()=>{const placeholder=node('span','▧');placeholder.className='download-poster download-poster-fallback';placeholder.title=tr('downloads.posterMissing','Affiche indisponible : association ou image absente');placeholder.setAttribute('aria-label',tr('downloads.posterLabel','Affiche indisponible'));return placeholder;};
-   if(posters.length===1){const img=document.createElement('img');img.className='download-poster';img.src=posters[0];img.alt=tr('downloads.posterLinked','Affiche associée');img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>img.replaceWith(fallback()),{once:true});card.append(img);}
-   if(posters.length!==1)card.append(fallback());
+   if(poster){const img=document.createElement('img');img.className='download-poster';img.src=poster;img.alt=tr('downloads.posterLinked','Affiche associée');img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>img.replaceWith(fallback()),{once:true});card.append(img);}
+   if(!poster)card.append(fallback());
    card.append(node('strong',row.title),node('small',(labels[row.source]||row.source)+' · '+row.detail));
    if(row.category)card.append(node('small',tr('downloads.category','Catégorie : '+row.category,{value:row.category})));
    if(row.date){const date=new Date(row.date);if(Number.isFinite(date.getTime()))card.append(node('small',date.toLocaleString(currentLocale())));}
@@ -173,23 +191,26 @@ export function createDownloads(isAuthenticated,readCatalog=()=>({})){
   if(!rows.length)el('items').append(node('p',tr('downloads.empty','Aucun élément correspondant dans les données disponibles.')));
   el('page').textContent=tr('downloads.pagination',(page+1)+' / '+pages+' · '+rows.length+' éléments',{page:page+1,pages,count:rows.length});el('prev').disabled=page===0;el('next').disabled=page>=pages-1;
  }
- async function load(){
-  if(!isAuthenticated()||busy)return;
+ async function load(afterMutation=false){
+  if(!isAuthenticated()||location.hash!=='#downloads')return;
+  if(busy){if(afterMutation===true)refreshQueued=true;return;}
   const request=++generation;busy=true;el('refresh').disabled=true;el('status').textContent=tr('downloads.loading','Chargement…');
   try{
-   const response=await apiFetch('/api/downloads/center',{cache:'no-store'});
+   const response=await apiFetch('/api/downloads/center',{cache:'no-store',signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Unavailable');
    const snapshot=await response.json();
-   if(request!==generation||!isAuthenticated())return;
-   data=snapshot;
+   if(request!==generation||!isAuthenticated()||location.hash!=='#downloads')return;
+   data=snapshot;activeRows=downloadRows(data,'active');historyRows=downloadRows(data,'history');
+   searchText=new WeakMap();for(const row of [...activeRows,...historyRows])searchText.set(row,downloadSearchText(row));
    el('status').textContent=tr('downloads.loaded','Données actualisées. Historique limité aux 50 événements récents par service.');render();
   }catch{
-   if(request!==generation||!isAuthenticated())return;
-   data=null;el('status').textContent=tr('downloads.unavailable','Centre de téléchargements indisponible.');render();
-  }finally{if(request===generation){busy=false;el('refresh').disabled=false;}}
+   if(request!==generation||!isAuthenticated()||location.hash!=='#downloads')return;
+   el('status').textContent=tr('downloads.unavailable','Centre de téléchargements indisponible.')+(data?' · '+tr('downloads.stale','Données précédentes conservées'):'');
+   if(!data)render();
+  }finally{if(request===generation){busy=false;el('refresh').disabled=false;if(refreshQueued){refreshQueued=false;void load();}}}
  }
- function clearDownloads(){generation++;directGeneration++;busy=false;directBusy=false;el('direct-url').value='';el('direct-feedback').textContent='';data=null;page=0;el('search').value='';el('status').textContent=tr('downloads.waiting','En attente de chargement.');el('refresh').disabled=false;render();}
- function loadDownloadsIfVisible(){if(location.hash==='#downloads')load();}
+ function clearDownloads(){generation++;directGeneration++;refreshQueued=false;busy=false;directBusy=false;el('direct-url').value='';el('direct-feedback').textContent='';data=null;activeRows=[];historyRows=[];searchText=new WeakMap();page=0;el('search').value='';el('status').textContent=tr('downloads.waiting','En attente de chargement.');el('refresh').disabled=false;render();}
+ function loadDownloadsIfVisible(){if(location.hash==='#downloads')load();else{generation++;busy=false;refreshQueued=false;el('refresh').disabled=false;}}
  document.addEventListener('vision:language',render);
  window.addEventListener('hashchange',loadDownloadsIfVisible);
  el('refresh').addEventListener('click',load);
@@ -208,7 +229,7 @@ export function createDownloads(isAuthenticated,readCatalog=()=>({})){
    if(!response.ok||result.created!==true)throw Error(result.error||tr('downloads.directRejected','Ajout refusé.'));
    el('direct-url').value='';
    el('direct-feedback').textContent=tr('downloads.directAdded','Lien ajouté à Download Station.');
-   void load();
+   void load(true);
   }catch(error){
    if(request===directGeneration&&isAuthenticated())el('direct-feedback').textContent=error.message;
   }finally{if(request===directGeneration){directBusy=false;render();}}

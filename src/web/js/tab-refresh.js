@@ -11,7 +11,7 @@ export function createTabRefresh(isAuthenticated,tasks,{
  const inFlight=new Map(),lastStarted=new Map();
  let activePage=null,session=0;
  function open(hash) {
-  if(!isAuthenticated())return;
+  if(!isAuthenticated()){reset();return;}
   const page=pageFromHash(hash);
   const visiblePage=page==='parametres'?'integrations':page;
   if(visiblePage===activePage)return;
@@ -29,7 +29,7 @@ export function createTabRefresh(isAuthenticated,tasks,{
      if(inFlight.get(key)===ticket)lastStarted.delete(key);
      return;
     }
-    if(activePage!==visiblePage){
+    if(activePage!==visiblePage && !Object.hasOwn(tasks[activePage]||{},key)){
      if(inFlight.get(key)===ticket)lastStarted.delete(key);
      return;
     }

@@ -103,7 +103,10 @@ test('Monitoring prevents overlapping periodic refreshes without caching live da
  assert.match(js,/if\(overviewBusy\)return;\s*overviewBusy=true/);
  assert.match(js,/finally\{if\(epoch===overviewEpoch\)overviewBusy=false;\}/);
  assert.match(js,/if\(monitoringBusy\)return;\s*monitoringBusy=true/);
- assert.match(js,/if\(epoch===monitoringEpoch\)monitoringBusy=false;\s*if\(request!==generation/);
+ assert.match(js,/finally\{if\(epoch===monitoringEpoch\)monitoringBusy=false;\}/);
+ assert.match(js,/const active=\(\)=>request===generation&&isAuthenticated\(\)&&location.hash==='#monitoring'/);
+ assert.match(js,/if\(!active\(\)\)return;\s*rows=\[\.\.\.rows.filter\(x=>x.source!==source\),\.\.\.items\];\s*states\[source\]=state;render\(\)/);
+ assert.match(js,/signal:AbortSignal.timeout\(15000\)/);
  assert.match(js,/overviewBusy=false;monitoringBusy=false;\s*\+\+generation/);
  assert.match(js,/cache:'no-store'/);
 });
@@ -119,4 +122,49 @@ test('artwork cache bounds eviction without discarding all unrelated entries',()
  assert.match(js,/artworkCache\.delete\(path\)/);
  assert.match(js,/artworkCache\.delete\(artworkCache\.keys\(\)\.next\(\)\.value\)/);
  assert.doesNotMatch(js,/if\(artworkCache\.size>=128\)artworkCache\.clear\(\)/);
+});
+
+test('History renders initial rows before coverage and artwork settle',()=>{
+ const js=fs.readFileSync('src/web/js/monitoring.js','utf8');
+ const archive=js.slice(js.indexOf('async function loadHistory()'),js.indexOf('function renderArchiveRankings('));
+ assert.match(archive,/if\(page==='#historique'\)drawArchive\(null\)/);
+ assert.match(archive,/const coverageRequest=/);
+ assert.match(archive,/const \[coverage\]=await Promise\.all\(\[coverageRequest,\.\.\.pending\.values\(\)\]\)/);
+ assert.match(archive,/drawArchive\(coverage\)/);
+ assert.match(archive,/const active=\(\)=>request===historyGeneration&&archiveActive\(\)&&location\.hash===page/);
+});
+
+test('Monitoring analytics retain same-selection data during refresh but reset on filter changes',()=>{
+ const js=fs.readFileSync('src/web/js/monitoring.js','utf8');
+ assert.match(js,/const selectionChanged=source!==analyticsSelection\?\.source\|\|days!==analyticsSelection\?\.days/);
+ assert.match(js,/if\(selectionChanged\)\{\s*analyticsItems=\[\];analyticsAvailable=\[\];renderAnalytics\(\)/);
+ assert.match(js,/\+\+analyticsGeneration;analyticsItems=\[\];analyticsAvailable=\[\];analyticsSelection=null/);
+});
+
+test('Monitoring analytics and graphs have bounded upstream reads',()=>{
+ const js=fs.readFileSync('src/web/js/monitoring.js','utf8');
+ assert.match(js,/apiFetch\(url,\{cache:'no-store',signal:AbortSignal\.timeout\(15000\)\}\)/);
+ assert.match(js,/apiFetch\('\/api\/monitoring\/samples\?hours='\+hours,\{cache:'no-store',signal:AbortSignal\.timeout\(15000\)\}\)/);
+ assert.match(js,/apiFetch\('\/api\/monitoring\/analytics\?source='[\s\S]*?\{cache:'no-store',signal:AbortSignal\.timeout\(15000\)\}\)/);
+ assert.match(js,/apiFetch\('\/api\/monitoring\/samples\?hours='\+encodeURIComponent\(el\('monitoring-period'\)\.value\),\{cache:'no-store',signal:AbortSignal\.timeout\(15000\)\}\)/);
+});
+
+test('Monitoring preserves previous selection stats on refresh failure and rejects stale samples',()=>{
+ const js=fs.readFileSync('src/web/js/monitoring.js','utf8');
+ assert.match(js,/if\(selectionChanged\)\{analyticsItems=\[\];analyticsAvailable=\[\];renderAnalyticsRankings/);
+ assert.match(js,/analyticsSelection\?\.source===source&&analyticsSelection\?\.days===days/);
+ assert.match(js,/!selectionChanged\?' · '\+tr\('downloads\.stale'/);
+});
+
+test('Monitoring analytics success and failure both reject stale filter responses',()=>{
+ const js=fs.readFileSync('src/web/js/monitoring.js','utf8');
+ const block=js.slice(js.indexOf('async function loadAnalytics()'),js.indexOf('function render(){'));
+ assert.match(block,/const active=\(\)=>request===analyticsGeneration&&analyticsSelection\?\.source===source&&analyticsSelection\?\.days===days/);
+ assert.equal((block.match(/if\(!active\(\)\)return;/g)||[]).length,3);
+ assert.doesNotMatch(block,/if\(request!==analyticsGeneration\|\|!isAuthenticated\(\)/);
+});
+
+test('monitoring clears old technical plots when changing analytics selection',()=>{
+ const js=fs.readFileSync('src/web/js/monitoring.js','utf8');
+ assert.match(js,/if\(selectionChanged\)for\(const name of \['plex','quven'\]\)for\(const metric of \['sessions','transcodes','bandwidthMbps'\]\)/);
 });

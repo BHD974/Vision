@@ -152,8 +152,8 @@ function renderSonarrSeries(){
   selectedRoot=key;seriesPage=0;selectedSonarrSeriesId=null;++sonarrDetailRequest;
   seriesDetails.hidden=true;seriesDetails.replaceChildren();renderSonarrSeries();
  });
- const scoped=sonarrSeries.filter(s=>rootMatches(s,selectedRoot,groups));
- const matching=scoped.filter(s=>String(s.title||'').toLocaleLowerCase().includes(term));
+ const scoped=selectedRoot===null?sonarrSeries:sonarrSeries.filter(s=>rootMatches(s,selectedRoot,groups));
+ const matching=term?scoped.filter(s=>String(s.title||'').toLocaleLowerCase().includes(term)):scoped;
  const pages=Math.max(1,Math.ceil(matching.length/SERIES_PAGE_SIZE));
  seriesPage=Math.min(seriesPage,pages-1);
  seriesSummary.textContent=tr("library.sonarr.pageSummary","Séries · {count} / {total} · Page {page} / {pages} · Lecture seule",{count:matching.length,total:scoped.length,page:seriesPage+1,pages});
@@ -188,7 +188,7 @@ async function loadSonarrSeries(){
  sonarrLoading=true;const refresh=document.getElementById('series-refresh');setRefreshLoading(refresh,true);
  seriesSummary.textContent=tr('common.loading','Chargement…');
  try{
-  const response=await apiFetch('/api/sonarr/series',{credentials:'same-origin',cache:'no-store'});
+  const response=await apiFetch('/api/sonarr/series',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(60000)});
   const data=await response.json();if(!current())return;if(!response.ok)throw Error(data.error||'Sonarr inaccessible');
   sonarrRoots=Array.isArray(data.roots)?data.roots:[];sonarrSeries=Array.isArray(data.series)?data.series:[];sonarrLoaded=true;renderSonarrSeries();renderDashboard();setDashboardService('sonarr','Bibliothèque chargée');
  }catch(err){if(!current())return;if(sonarrLoaded){seriesSummary.textContent=tr("library.feedback.cachedSonarr","Sonarr indisponible · affichage des dernières données chargées.");}

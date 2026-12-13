@@ -162,6 +162,8 @@ pub(crate) async fn sonarr_episodes(
         Some(files)
     }
     .await;
+    let roots = sonarr_roots(&c, &settings).await;
+    let root = resolve_movie_root(&series, roots.as_deref().unwrap_or(&[]));
     let storage_files = files_result.as_ref().map(|files| {
         files
             .iter()
@@ -176,7 +178,7 @@ pub(crate) async fn sonarr_episodes(
         .as_deref()
         .map(crate::radarr_catalog::storage_domain::sonarr_inventory);
     Ok(Json(
-        json!({"storage":storage,"source":"sonarr","seriesId":series_id,"title":series.get("title"),"count":episodes.len(),"episodes":episodes,"episodeFilesAvailable":files_result.is_some(),"episodeFiles":files_result,"readOnly":true}),
+        json!({"storage":storage,"source":"sonarr","seriesId":series_id,"title":series.get("title"),"rootFolderPath":root,"count":episodes.len(),"episodes":episodes,"episodeFilesAvailable":files_result.is_some(),"episodeFiles":files_result,"readOnly":true}),
     ))
 }
 

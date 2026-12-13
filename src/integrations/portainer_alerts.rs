@@ -136,6 +136,19 @@ async fn scan(config: &Shared, now: u64) -> Result<(), ApiError> {
         .collect();
     for environment in environments {
         let Ok(containers) = client.containers(environment).await else {
+            // An unreachable environment cannot establish continuous downtime.
+            // Keep delivered incidents to avoid duplicate alerts after recovery.
+            for watch in settings
+                .containers
+                .iter()
+                .filter(|watch| watch.environment == environment)
+            {
+                let key = key(watch);
+                if incidents.get(&key).is_some_and(|item| !item.notified) {
+                    incidents.remove(&key);
+                    changed = true;
+                }
+            }
             continue;
         };
         for watch in settings
@@ -233,19 +246,28 @@ mod tests {
 
         let running = Arc::new(AtomicBool::new(false));
         let deliveries = Arc::new(AtomicUsize::new(0));
+        let reachable = Arc::new(AtomicBool::new(true));
         let app = Router::new()
             .route(
                 "/api/endpoints/1/docker/containers/json",
                 get({
                     let running = running.clone();
+                    let reachable = reachable.clone();
                     move || {
                         let running = running.load(Ordering::SeqCst);
+                        let reachable = reachable.load(Ordering::SeqCst);
                         async move {
-                            Json(json!([{
-                                "Id":"a".repeat(64),"Names":["/plex"],"Image":"plex",
-                                "State":if running {"running"} else {"exited"},
-                                "Status":if running {"Up"} else {"Exited (1)"}
-                            }]))
+                            if !reachable {
+                                return (StatusCode::SERVICE_UNAVAILABLE, Json(json!([])));
+                            }
+                            (
+                                StatusCode::OK,
+                                Json(json!([{
+                                    "Id":"a".repeat(64),"Names":["/plex"],"Image":"plex",
+                                    "State":if running {"running"} else {"exited"},
+                                    "Status":if running {"Up"} else {"Exited (1)"}
+                                }])),
+                            )
                         }
                     }
                 }),
@@ -318,6 +340,22 @@ mod tests {
             scan(&config, now).await.unwrap();
             assert_eq!(deliveries.load(Ordering::SeqCst), expected);
         }
+        running.store(true, Ordering::SeqCst);
+        scan(&config, 450).await.unwrap();
+        running.store(false, Ordering::SeqCst);
+        scan(&config, 480).await.unwrap();
+        reachable.store(false, Ordering::SeqCst);
+        scan(&config, 600).await.unwrap();
+        reachable.store(true, Ordering::SeqCst);
+        scan(&config, 630).await.unwrap();
+        assert_eq!(deliveries.load(Ordering::SeqCst), 2);
+        scan(&config, 750).await.unwrap();
+        assert_eq!(deliveries.load(Ordering::SeqCst), 3);
+        reachable.store(false, Ordering::SeqCst);
+        scan(&config, 780).await.unwrap();
+        reachable.store(true, Ordering::SeqCst);
+        scan(&config, 810).await.unwrap();
+        assert_eq!(deliveries.load(Ordering::SeqCst), 3);
         server.abort();
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }

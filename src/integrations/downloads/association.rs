@@ -4,6 +4,7 @@ use super::{
     QueueSnapshot, Shared,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 const MAX_ASSOCIATIONS: usize = 10000;
 
@@ -27,42 +28,56 @@ struct Stored {
 }
 
 fn merge(stored: &mut Vec<Stored>, current: &[RdtIdentity], links: &[Association]) {
+    let mut existing: HashSet<(String, String, String, u64)> = stored
+        .iter()
+        .map(|x| {
+            (
+                x.torrent_id.clone(),
+                x.hash.clone(),
+                x.source.clone(),
+                x.media_id,
+            )
+        })
+        .collect();
     for link in links {
-        if !stored.iter().any(|x| {
-            x.torrent_id == link.torrent_id
-                && x.hash == link.hash
-                && x.source == link.source
-                && x.media_id == link.media_id
-        }) {
+        let identity = (
+            link.torrent_id.clone(),
+            link.hash.clone(),
+            link.source.clone(),
+            link.media_id,
+        );
+        if existing.insert(identity.clone()) {
             stored.push(Stored {
-                torrent_id: link.torrent_id.clone(),
-                hash: link.hash.clone(),
-                source: link.source.clone(),
-                media_id: link.media_id,
+                torrent_id: identity.0,
+                hash: identity.1,
+                source: identity.2,
+                media_id: identity.3,
             });
         }
     }
     if stored.len() > MAX_ASSOCIATIONS {
-        stored.retain(|x| {
-            current
-                .iter()
-                .any(|r| r.torrent_id == x.torrent_id && r.hash.as_deref() == Some(&x.hash))
-        });
+        let active: HashSet<(&str, &str)> = current
+            .iter()
+            .filter_map(|r| r.hash.as_deref().map(|hash| (r.torrent_id.as_str(), hash)))
+            .collect();
+        stored.retain(|x| active.contains(&(x.torrent_id.as_str(), x.hash.as_str())));
     }
 }
 
 fn visible(stored: &[Stored], current: &[RdtIdentity]) -> Vec<Association> {
+    let active: HashSet<(&str, &str)> = current
+        .iter()
+        .filter_map(|r| r.hash.as_deref().map(|hash| (r.torrent_id.as_str(), hash)))
+        .collect();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for hash in current.iter().filter_map(|r| r.hash.as_deref()) {
+        *counts.entry(hash).or_default() += 1;
+    }
     stored
         .iter()
         .filter(|x| {
-            current
-                .iter()
-                .any(|r| r.torrent_id == x.torrent_id && r.hash.as_deref() == Some(&x.hash))
-                && current
-                    .iter()
-                    .filter(|r| r.hash.as_deref() == Some(&x.hash))
-                    .count()
-                    == 1
+            active.contains(&(x.torrent_id.as_str(), x.hash.as_str()))
+                && counts.get(x.hash.as_str()) == Some(&1)
         })
         .map(|x| Association {
             torrent_id: x.torrent_id.clone(),
@@ -160,6 +175,52 @@ pub(super) async fn remember(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn indexed_associations_deduplicate_and_preserve_unique_identity() {
+        let hash_a = "a".repeat(40);
+        let hash_b = "b".repeat(40);
+        let current = vec![
+            RdtIdentity {
+                torrent_id: "one".into(),
+                hash: Some(hash_a.clone()),
+            },
+            RdtIdentity {
+                torrent_id: "two".into(),
+                hash: Some(hash_b.clone()),
+            },
+        ];
+        let links = vec![
+            Association {
+                torrent_id: "one".into(),
+                hash: hash_a.clone(),
+                source: "radarr".into(),
+                media_id: 7,
+            },
+            Association {
+                torrent_id: "two".into(),
+                hash: hash_b.clone(),
+                source: "sonarr".into(),
+                media_id: 8,
+            },
+        ];
+        let mut stored = Vec::new();
+        merge(&mut stored, &current, &links);
+        merge(&mut stored, &current, &links);
+        assert_eq!(stored.len(), 2);
+        assert_eq!(visible(&stored, &current).len(), 2);
+        let duplicate_hash = vec![
+            current[0].clone(),
+            RdtIdentity {
+                torrent_id: "three".into(),
+                hash: Some(hash_a),
+            },
+            current[1].clone(),
+        ];
+        let matches = visible(&stored, &duplicate_hash);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].torrent_id, "two");
+    }
+
     #[test]
     fn persisted_identity_requires_same_transfer_and_unique_hash() {
         let hash = "a".repeat(40);

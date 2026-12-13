@@ -26,6 +26,19 @@ struct Confirmation {
     accepted: bool,
 }
 
+impl RequestIntent {
+    pub(crate) fn matches_target(&self, media_type: &str, media_id: u64) -> bool {
+        self.media_type == media_type
+            && self.media_id == media_id
+            && !self.is4k
+            && self.server_id.is_some()
+            && self
+                .root_folder
+                .as_ref()
+                .is_some_and(|folder| !folder.is_empty())
+    }
+}
+
 fn verify_confirmation(intent: &RequestIntent, account_id: u64) -> Result<(), ApiError> {
     if let Some(confirmation) = &intent.confirmation {
         if !confirmation.accepted || confirmation.account_id != account_id {
@@ -83,7 +96,7 @@ const ACCOUNT_READ_ERRORS: ReadErrors = ReadErrors {
     json: "Seerr : réponse du compte invalide",
 };
 
-fn require_confirmation(intent: &RequestIntent) -> Result<(), ApiError> {
+pub(crate) fn require_confirmation(intent: &RequestIntent) -> Result<(), ApiError> {
     if intent
         .confirmation
         .as_ref()

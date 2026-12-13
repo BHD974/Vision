@@ -4,6 +4,7 @@ import { mountModuleVisibility, serverInterfacePreference } from '/web/js/module
 import { createAccount } from '/web/js/account.js';
 import { mountThemeStudio } from '/web/js/theme-studio.js';
 import { mountGateway } from '/web/js/gateway.js';
+import { mountWebIntelligence } from '/web/js/web-intelligence.js';
 import { createConsole } from '/web/js/console.js';
 import { createDashboard } from '/web/js/dashboard.js';
 import { createIntelligence } from '/web/js/intelligence.js';
@@ -90,6 +91,7 @@ const languageSettings=mountLanguageSettings();
 const loadModuleVisibility=mountModuleVisibility();
 const refreshThemeAssets=mountThemeStudio();
 const gateway=mountGateway();
+const webIntelligence=mountWebIntelligence();
 const consoleVision=createConsole(()=>isAuthenticated());
 enhanceRefreshButtons();
 mountServiceArtwork();
@@ -105,7 +107,7 @@ if(logo){
  if(logo.complete){if(logo.naturalWidth>0)showLogo();else showFallback();}
 }
 
-const account=createAccount({onAuthenticated:loadAuthenticated,onUnauthenticated:()=>{gateway?.clear();consoleVision.clear();closeIntegrationDialogs();clearMonitoring();clearRadarrLibrary();clearSonarrLibrary();clearMovieDetails();closeReleasePanel();clearIntegrationProbe();clearIntegrationSettings();clearPlexPrivateData();clearJellyfinPrivateData();clearWhisparrPrivateData();clearQuvenPrivateData();clearSeerrPrivateData();clearLidarrPrivateData();clearDeezerPrivateData();clearTdarrPrivateData();clearGotifyPrivateData();clearApprovals();clearRdtPrivateData();clearQbittorrentPrivateData();clearDownloadStationPrivateData();clearTransmissionPrivateData();portainer.clear();clearDownloads();clearStorage();clearDoctor();clearDashboardActivity();clearIntelligence();clearDiscovery();tabRefresh.reset();}});
+const account=createAccount({onAuthenticated:loadAuthenticated,onUnauthenticated:()=>{gateway?.clear();webIntelligence?.clear();consoleVision.clear();closeIntegrationDialogs();clearMonitoring();clearRadarrLibrary();clearSonarrLibrary();clearMovieDetails();closeReleasePanel();clearIntegrationProbe();clearIntegrationSettings();clearPlexPrivateData();clearJellyfinPrivateData();clearWhisparrPrivateData();clearQuvenPrivateData();clearSeerrPrivateData();clearLidarrPrivateData();clearDeezerPrivateData();clearTdarrPrivateData();clearGotifyPrivateData();clearApprovals();clearRdtPrivateData();clearQbittorrentPrivateData();clearDownloadStationPrivateData();clearTransmissionPrivateData();portainer.clear();clearDownloads();clearStorage();clearDoctor();clearDashboardActivity();clearIntelligence();clearDiscovery();tabRefresh.reset();}});
 const isAuthenticated=account.isAuthenticated;
 const portainer=createPortainer(isAuthenticated);
 const {startMonitoring,clearMonitoring}=createMonitoring(isAuthenticated);
@@ -120,7 +122,7 @@ const {clearJellyfinPrivateData,loadJellyfinSettingsStatus}=createJellyfin(isAut
 const {clearJellyfinPrivateData:clearWhisparrPrivateData,loadJellyfinSettingsStatus:loadWhisparrSettingsStatus}=createJellyfin(isAuthenticated,'whisparr');
 const {clearTdarrPrivateData,loadTdarrSettingsStatus,refreshTdarr}=createTdarr(isAuthenticated);
 const {clearGotifyPrivateData,loadGotifySettingsStatus,loadPreferences,loadDeliveryStatus}=createGotify(isAuthenticated);
-const {clearApprovals,loadApprovals}=createApprovals(isAuthenticated);
+const {clearApprovals,loadApprovals}=createApprovals(isAuthenticated,(...args)=>previewApprovedMedia(...args));
 const {clearStorage,loadStorage}=createStorage(isAuthenticated,effectiveMovieGroups);
 const {clearDoctor,analyzeDoctor}=createDoctor(isAuthenticated);
 const {clearDownloads,loadDownloadsIfVisible,renderDownloads}=createDownloads(isAuthenticated,()=>({...readRadarrLibrary(),...readSonarrLibrary()}));
@@ -129,7 +131,7 @@ const {clearRdtPrivateData:clearQbittorrentPrivateData,loadRdtSettingsStatus:loa
 const {clearRdtPrivateData:clearTransmissionPrivateData,loadRdtSettingsStatus:loadTransmissionSettingsStatus}=createRdt(isAuthenticated,'transmission','Transmission');
 const {clearRdtPrivateData:clearDownloadStationPrivateData,loadRdtSettingsStatus:loadDownloadStationSettingsStatus}=createRdt(isAuthenticated,'download-station','Download Station');
 const {clearQuvenPrivateData,loadQuvenOverview,loadQuvenSessions,loadQuvenHistory,loadQuvenSettingsStatus}=createQuven(isAuthenticated);
-const {clearSeerrPrivateData,loadSeerrSettingsStatus,loadSeerrRequests,previewDiscoveryMedia}=createSeerr(isAuthenticated,setDashboardService,intent=>onMediaSubmitted(intent));
+const {clearSeerrPrivateData,loadSeerrSettingsStatus,loadSeerrRequests,previewDiscoveryMedia,previewApprovedMedia}=createSeerr(isAuthenticated,setDashboardService,intent=>onMediaSubmitted(intent));
 const {clearLidarrPrivateData,loadLidarrSettingsStatus,previewDiscoveryArtist}=createLidarr(isAuthenticated,setDashboardService);
 const {clearDeezerPrivateData,loadDeezerSettingsStatus}=createDeezer(isAuthenticated);
 const {clearIntegrationSettings,loadRadarrSettingsStatus,loadSonarrSettingsStatus,loadProwlarrSettingsStatus,loadSpecialHotfolderSettings}=createIntegrationSettings(()=>({adminAuthenticated:isAuthenticated(),...readRadarrLibrary(),...readSonarrLibrary()}),()=>({}),setDashboardService);
@@ -146,7 +148,7 @@ const integrationRefreshTasks={
  radarrSettings:loadRadarrSettingsStatus
 };
 const tabRefresh=createTabRefresh(isAuthenticated,{
- dashboard:{probe:probeDashboardIntegrations,radarr:loadRadarrMovies,sonarr:loadSonarrSeries},
+ dashboard:{probe:probeDashboardIntegrations,radarr:loadRadarrMovies,sonarr:loadSonarrSeries,intelligence:loadIntelligence},
  bibliotheque:{radarr:loadRadarrMovies},
  series:{sonarr:loadSonarrSeries},
  storage:{storage:loadStorage},
@@ -174,9 +176,9 @@ const tabRefresh=createTabRefresh(isAuthenticated,{
 function refreshActivePage(){
  if(!isAuthenticated())return;
  tabRefresh.open(location.hash);
- if(!location.hash||location.hash==='#dashboard')void loadIntelligence();
 }
 window.addEventListener('hashchange',refreshActivePage);
+window.addEventListener('popstate',()=>{if(isAuthenticated()&&location.hash==='#approbations')void loadApprovals();});
 function refreshInterfacePreferences(){
  void loadSidebarOptions();
  void loadModuleVisibility?.();
@@ -185,7 +187,7 @@ window.addEventListener('focus',()=>{if(isAuthenticated())refreshInterfacePrefer
 function loadAuthenticated(){
  void languageSettings.load();
  refreshInterfacePreferences();
- if(location.hash==='#options')void gateway?.refresh();
+ if(location.hash==='#options'){void gateway?.refresh();void webIntelligence?.refresh();}
  void refreshThemeAssets();
  startMonitoring();loadDownloadsIfVisible();
  loadQualityObjectives();loadSonarrGlobalObjectives();loadMovieObjectives();loadLibraryObjectives();

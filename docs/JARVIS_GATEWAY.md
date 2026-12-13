@@ -1,10 +1,10 @@
-# J.A.R.V.I.S. Gateway — Vision 0.8.0 Alpha
+# J.A.R.V.I.S. Gateway — Vision 1.5.1
 
-The Gateway exposes **read-only**, versioned endpoints to independent assistants (Windows, Linux, local or hosted). It is **disabled by default** and runs no model, chatbot, MCP server, agent, or autonomous workflow. No paid token billing is needed by Vision. An external assistant may have its own costs or connectivity requirements.
+The Gateway exposes versioned read endpoints and proposal submission to independent assistants (Windows, Linux, local or hosted). It is **disabled by default** and runs no model, chatbot, agent, or autonomous workflow. No paid token billing is needed by ArrManager. An external assistant may have its own costs or connectivity requirements.
 
 ## Setup
 
-As an authenticated administrator, open **Paramètres → Options → J.A.R.V.I.S. Gateway**, enable the Gateway, and generate an independently revocable key. Give the key only the scopes required by the assistant. The plaintext is displayed once and can be dismissed or is removed on logout; Vision persists a SHA-256 digest rather than the plaintext. Revoke a key or disable the Gateway to immediately deny subsequent requests.
+As an authenticated administrator, open **Paramètres → Options → J.A.R.V.I.S. Gateway**, enable the Gateway, and generate an independently revocable key. Give the key only the scopes required by the assistant. The plaintext is displayed once and can be dismissed or is removed on logout; ArrManager persists a SHA-256 digest rather than the plaintext. Revoke a key or disable the Gateway to immediately deny subsequent requests.
 
 Use the HTTP header **Authorization: Bearer agw_…**. Neither an administrator session cookie nor ARR_MANAGER_ACCESS_TOKEN authenticates to Gateway endpoints. Serve the app behind your existing HTTPS reverse proxy if you access it over a network. Keep the key out of URLs, logs, screenshots and untrusted clients.
 
@@ -15,6 +15,10 @@ curl -H "Authorization: Bearer $ARR_GATEWAY_KEY" \
   https://your-arrmanager-host/api/gateway/v1/capabilities
 ~~~
 
+## MCP connection
+
+Enable both Gateway and MCP, grant the `mcp` scope and the scopes needed by each tool. Send HTTP POST JSON-RPC 2.0 requests to `/api/gateway/v1/mcp` with `Authorization: Bearer <key>` and `Content-Type: application/json`. Native clients must omit Origin. Protocol version: `2025-03-26`. Initialize, send `notifications/initialized`, discover permitted tools using `tools/list`, and invoke them using `tools/call` with `name` and `arguments`. The catalogue contains 42 tools; discovery is filtered by granted scopes. Assistants cannot approve or execute proposals. See [Human Approval Center](HUMAN_APPROVAL_MCP.md) for separate human confirmation. Client interoperability remains to be validated.
+
 ## Endpoint contract
 
 | HTTP | Route | Scope | Safe response |
@@ -22,7 +26,7 @@ curl -H "Authorization: Bearer $ARR_GATEWAY_KEY" \
 | GET | /api/gateway/v1/status | status | Service, API version and read-only state |
 | GET | /api/gateway/v1/capabilities | status | Supported scopes and simulation support |
 | GET | /api/gateway/v1/integrations | integrations | Configured/unconfigured flags only; no connection probing |
-| GET | /api/gateway/v1/libraries | libraries | Counts and a limited sample of 50 path-free films and series; music unsupported in Alpha |
+| GET | /api/gateway/v1/libraries | libraries | Counts and a limited sample of 50 path-free films and series; music counts when available |
 | GET | /api/gateway/v1/intelligence | intelligence | Existing Intelligence Core with bounded findings |
 | GET | /api/gateway/v1/context?detail=summary\|detailed | context | Global bounded assessment and evidence-based review recommendations |
 | GET | /api/gateway/v1/activity | activity | Sanitized existing Radarr/Sonarr history |
@@ -35,9 +39,9 @@ curl -H "Authorization: Bearer $ARR_GATEWAY_KEY" \
 | GET | /api/gateway/v1/objectives | objectives | Global Radarr/Sonarr quality goals without library paths |
 | POST | /api/gateway/v1/actions/preview | preview | Simulation only, no execution |
 
-The preview request is JSON with "kind" (film_add, seerr_request, quality_review, storage_review) and "title" (1–180 characters). The response contains a proposal, "executionAllowed": false, and "requiresHumanApproval": true. No execute route exists in this release.
+The preview request is JSON with "kind" (film_add, seerr_request, quality_review, storage_review) and "title" (1–180 characters). The response contains a proposal, "executionAllowed": false, and "requiresHumanApproval": true. No Gateway execute route exists. POST /api/gateway/v1/actions/propose submits a review request with the propose scope.
 
-Read responses do not silently substitute zero for unavailable sources. Every remote read is time-bounded and preserves service availability. Libraries return an explicit 50-item sample limit. The global download availability is confirmed only when both configured queue sources respond successfully; a partial result retains the individual source availability. Current Alpha does not support full catalog pagination, a music inventory, per-viewer Plex/Quven details, real action approval, remote assistant orchestration, or MCP. Future additions must use bounded, source-specific projections with their own scopes.
+Read responses do not silently substitute zero for unavailable sources. Every remote read is time-bounded and preserves service availability. Libraries return an explicit 50-item sample limit. The global download availability is confirmed only when both configured queue sources respond successfully; a partial result retains the individual source availability. Use MCP tools for targeted library search, playback history, collection audits and integration health. Coverage depends on the connected sources. Future additions must use bounded, source-specific projections with their own scopes.
 
 All authenticated administrative responses carry Cache-Control: no-store; keep key creation responses out of proxy/browser caches. The key display is removed when navigating away from Options or when the session is lost.
 
@@ -51,4 +55,4 @@ Check default-disabled/unauthenticated behavior, administrator management, key s
 
 ## Gateway context (0.8.2 development)
 
-See [context contract](GATEWAY_CONTEXT_0.8.2.md). Context is an independent opt-in scope, and detailed findings use a strict allowlist excluding source-local IDs; no execution or approval endpoint exists.
+See [context contract](GATEWAY_CONTEXT_0.8.2.md). Context is an independent opt-in scope, and detailed findings use a strict allowlist excluding source-local IDs; no Gateway execution or approval endpoint exists.

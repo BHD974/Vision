@@ -42,7 +42,7 @@ export function createMonitoring(isAuthenticated){
  const el=id=>document.getElementById(id);
  let generation=0, timer=null, rows=[], states={}, historyGeneration=0, graphGeneration=0, recentGeneration=0, samples=[], stride=60, historyRows=[], historyExpanded=false;
  let overviewGeneration=0, overviewBusy=false, monitoringBusy=false;
- let analyticsGeneration=0, analyticsItems=[], analyticsAvailable=[];
+ let analyticsGeneration=0, analyticsItems=[], analyticsAvailable=[], analyticsSelection=null;
  const visibleAnalyticsKinds=new Set(ANALYTICS_KINDS.map(x=>x.key));
  let overviewEpoch=0, monitoringEpoch=0;
  let overviewAnalytics=[];
@@ -70,7 +70,7 @@ export function createMonitoring(isAuthenticated){
   overviewBusy=true;
   const request=++overviewGeneration,epoch=overviewEpoch;
   const valid=()=>request===overviewGeneration&&epoch===overviewEpoch&&overviewActive();
-  const get=async url=>{try{const r=await apiFetch(url,{cache:'no-store'});return r.ok?await r.json():null;}catch{return null;}};
+  const get=async url=>{try{const r=await apiFetch(url,{cache:'no-store',signal:AbortSignal.timeout(15000)});return r.ok?await r.json():null;}catch{return null;}};
   const modesRequest=get('/api/plex/statistics').then(data=>{
    if(!valid())return;
    el('vision-playback-modes').replaceChildren(...playbackRings(data?.configured?data.observations:null));
@@ -125,16 +125,21 @@ export function createMonitoring(isAuthenticated){
   if(!isAuthenticated()||location.hash!=='#monitoring')return;
   const request=++analyticsGeneration,source=el('analytics-source').value,days=el('analytics-days').value;
   const offset=-new Date().getTimezoneOffset();
-  analyticsItems=[];analyticsAvailable=[];renderAnalytics();
-  for(const id of ['analytics-users','analytics-platforms'])el(id).replaceChildren();
+  const selectionChanged=source!==analyticsSelection?.source||days!==analyticsSelection?.days;
+  analyticsSelection={source,days};
+  if(selectionChanged){
+   analyticsItems=[];analyticsAvailable=[];renderAnalytics();
+   for(const id of ['analytics-users','analytics-platforms'])el(id).replaceChildren();
+  }
   const status=el('analytics-status');status.textContent=tr('monitoring.status.analyticsLoading','Chargement des statistiques…');
   el('analytics-technical-status').textContent=tr('monitoring.status.observationsLoading','Chargement des observations…');
+  if(selectionChanged)for(const name of ['plex','quven'])for(const metric of ['sessions','transcodes','bandwidthMbps'])el('analytics-'+name+'-'+metric)?.getContext('2d')?.clearRect(0,0,el('analytics-'+name+'-'+metric).width,el('analytics-'+name+'-'+metric).height);
   const hours=Number(days)*24;
-  const active=()=>request===analyticsGeneration&&isAuthenticated()&&location.hash==='#monitoring';
+  const active=()=>request===analyticsGeneration&&analyticsSelection?.source===source&&analyticsSelection?.days===days&&isAuthenticated()&&location.hash==='#monitoring';
   void (async()=>{
    let observations=[],interval=60;
    try{
-    const response=await apiFetch('/api/monitoring/samples?hours='+hours,{cache:'no-store'});
+    const response=await apiFetch('/api/monitoring/samples?hours='+hours,{cache:'no-store',signal:AbortSignal.timeout(15000)});
     if(!response.ok)throw Error();
     const data=await response.json();if(!Array.isArray(data.items))throw Error();
     observations=data.items;interval=Number(data.intervalSeconds)||60;
@@ -152,10 +157,10 @@ export function createMonitoring(isAuthenticated){
    el('analytics-technical-status').textContent=observations.length?tr('monitoring.observationsSampled',observations.length+' observations échantillonnées · pas '+interval+' s · valeurs manquantes non interpolées',{count:observations.length,interval}):tr('monitoring.noObservations','Aucune observation disponible');
   })();
   try{
-   const response=await apiFetch('/api/monitoring/analytics?source='+encodeURIComponent(source)+'&days='+encodeURIComponent(days)+'&offset_minutes='+offset,{cache:'no-store'});
+   const response=await apiFetch('/api/monitoring/analytics?source='+encodeURIComponent(source)+'&days='+encodeURIComponent(days)+'&offset_minutes='+offset,{cache:'no-store',signal:AbortSignal.timeout(15000)});
    if(!response.ok)throw Error();
    const data=await response.json();if(!Array.isArray(data.items)||!Array.isArray(data.availableSources))throw Error();
-   if(request!==analyticsGeneration||!isAuthenticated()||location.hash!=='#monitoring')return;
+   if(!active())return;
    analyticsItems=data.items;analyticsAvailable=data.availableSources;
    renderAnalyticsRankings(el('analytics-users'),data.rankings?.users);
    renderAnalyticsRankings(el('analytics-platforms'),data.rankings?.platforms);
@@ -164,10 +169,9 @@ export function createMonitoring(isAuthenticated){
     (source==='all'&&analyticsAvailable.length<2?' · un serveur indisponible':'');
    renderAnalytics();
   }catch{
-   if(request!==analyticsGeneration||!isAuthenticated()||location.hash!=='#monitoring')return;
-   analyticsItems=[];analyticsAvailable=[];
-   renderAnalyticsRankings(el('analytics-users'),[]);renderAnalyticsRankings(el('analytics-platforms'),[]);
-   status.textContent=tr('monitoring.analyticsUnavailableSelection','Statistiques indisponibles pour cette sélection');renderAnalytics();
+   if(!active())return;
+   if(selectionChanged){analyticsItems=[];analyticsAvailable=[];renderAnalyticsRankings(el('analytics-users'),[]);renderAnalyticsRankings(el('analytics-platforms'),[]);}
+   status.textContent=tr('monitoring.analyticsUnavailableSelection','Statistiques indisponibles pour cette sélection')+(!selectionChanged?' · '+tr('downloads.stale','Données précédentes conservées'):'');renderAnalytics();
   }
  }
  function render(){
@@ -191,20 +195,27 @@ export function createMonitoring(isAuthenticated){
   if(monitoringBusy)return;
   monitoringBusy=true;
   const request=++generation,epoch=monitoringEpoch;
-  const result=await Promise.all(Object.keys(labels).map(async source=>{
-   try{
-    const response=await apiFetch('/api/'+source+'/sessions',{cache:'no-store',credentials:'same-origin'});
-    if(!response.ok)throw Error();
-    const data=await response.json();
-    if(data.configured===false)return {source,state:'unconfigured',rows:[]};
-    const items=source==='plex'?data.sessions:data.items;
-    if(!Array.isArray(items))throw Error();
-    return {source,state:'available',rows:items.map(x=>monitoringSession(source,x)).filter(Boolean)};
-   }catch{return {source,state:'unavailable',rows:[]};}
-  }));
-  if(epoch===monitoringEpoch)monitoringBusy=false;
-  if(request!==generation||!isAuthenticated()||location.hash!=='#monitoring')return;
-  rows=result.flatMap(x=>x.rows);states=Object.fromEntries(result.map(x=>[x.source,x.state]));render();
+  const active=()=>request===generation&&isAuthenticated()&&location.hash==='#monitoring';
+  try{
+   await Promise.all(Object.keys(labels).map(async source=>{
+    let state='unavailable',items=[];
+    try{
+     const response=await apiFetch('/api/'+source+'/sessions',{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(15000)});
+     if(!response.ok)throw Error();
+     const data=await response.json();
+     if(data.configured===false)state='unconfigured';
+     else{
+      const entries=source==='plex'?data.sessions:data.items;
+      if(!Array.isArray(entries))throw Error();
+      items=entries.map(x=>monitoringSession(source,x)).filter(Boolean);
+      state='available';
+     }
+    }catch{}
+    if(!active())return;
+    rows=[...rows.filter(x=>x.source!==source),...items];
+    states[source]=state;render();
+   }));
+  }finally{if(epoch===monitoringEpoch)monitoringBusy=false;}
  }
  const artworkCache=new Map();
  const lazyMusicArtwork=sharedMusicArtwork;
@@ -214,7 +225,7 @@ export function createMonitoring(isAuthenticated){
   if(cached&&cached.until>Date.now())return cached.promise;
   if(cached)artworkCache.delete(path);
   if(artworkCache.size>=128)artworkCache.delete(artworkCache.keys().next().value);
-  const promise=apiFetch(path,{cache:'no-store'})
+  const promise=apiFetch(path,{cache:'no-store',signal:AbortSignal.timeout(10000)})
    .then(response=>response.ok?response.json():null)
    .then(media=>tmdbArtwork(media?.posterPath)).catch(()=>null);
   artworkCache.set(path,{until:Date.now()+300000,promise});
@@ -235,8 +246,20 @@ export function createMonitoring(isAuthenticated){
    for(const id of ['monitoring-ranking-movies','monitoring-ranking-shows','monitoring-ranking-music','monitoring-ranking-media','monitoring-history-breakdown'])el(id).textContent=tr('monitoring.jellyfinHistoryUnavailable','Historique de lecture Jellyfin non disponible');
    return;
   }
-  const coverage=page!=='#historique'||!['all','quven'].includes(source)?null:await apiFetch('/api/quven/history/0',{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
-  if(request!==historyGeneration||!archiveActive()||location.hash!==page)return;
+  const active=()=>request===historyGeneration&&archiveActive()&&location.hash===page;
+  const drawArchive=coverage=>{
+   if(!active())return;
+   if(page==='#monitoring'){renderArchiveRankings(results);return;}
+   const items=results.flatMap(r=>(r.items||[]).map(x=>monitoringHistory(r.source,x))).sort((a,b)=>(b.time??-1)-(a.time??-1));
+   el('monitoring-history-status').textContent=tr('monitoring.archiveLocal','Archive locale · 1 000 entrées maximum par source')+' · '+results.map(r=>labels[r.source]+': '+(r.items===null?tr('monitoring.unavailableLower','indisponible'):r.items.length)).join(' · ')
+    +(['all','quven'].includes(source)?' · '+quvenCoverageLabel(coverage):'')
+    +(['all','jellyfin'].includes(source)?' · '+tr('monitoring.jellyfinRecentOnly','Jellyfin : historique de lecture non disponible, ajouts récents uniquement'):'')
+    +(source==='all'?' · '+tr('monitoring.separateArchives','archives séparées : imports potentiellement communs, aucun total unique'):'');
+   historyRows=items.slice(0,100);
+   drawHistory();
+  };
+  if(page==='#historique')drawArchive(null);
+  const coverageRequest=page!=='#historique'||!['all','quven'].includes(source)?Promise.resolve(null):apiFetch('/api/quven/history/0',{cache:'no-store',signal:AbortSignal.timeout(15000)}).then(r=>r.ok?r.json():null).catch(()=>null);
   const quvenItems=results.find(r=>r.source==='quven')?.items||[];
   const pending=new Map();
   for(const item of quvenItems.slice(0,100)){
@@ -246,19 +269,8 @@ export function createMonitoring(isAuthenticated){
    if(!pending.has(path)&&pending.size<10)pending.set(path,lookupArtwork(path));
    if(pending.has(path))void pending.get(path).then(poster=>{if(poster)item.posterUrl=poster;});
   }
-  await Promise.all(pending.values());
-  if(request!==historyGeneration||!archiveActive()||location.hash!==page)return;
-  if(page==='#monitoring'){
-   if(pending.size)renderArchiveRankings(results);
-   return;
-  }
-  const items=results.flatMap(r=>(r.items||[]).map(x=>monitoringHistory(r.source,x))).sort((a,b)=>(b.time??-1)-(a.time??-1));
-  el('monitoring-history-status').textContent=tr('monitoring.archiveLocal','Archive locale · 1 000 entrées maximum par source')+' · '+results.map(r=>labels[r.source]+': '+(r.items===null?tr('monitoring.unavailableLower','indisponible'):r.items.length)).join(' · ')
-   +( ['all','quven'].includes(source)?' · '+quvenCoverageLabel(coverage):'')
-   +(['all','jellyfin'].includes(source)?' · '+tr('monitoring.jellyfinRecentOnly','Jellyfin : historique de lecture non disponible, ajouts récents uniquement'):'')
-   +(source==='all'?' · '+tr('monitoring.separateArchives','archives séparées : imports potentiellement communs, aucun total unique'):'');
-  historyRows=items.slice(0,100);
-  drawHistory();
+  const [coverage]=await Promise.all([coverageRequest,...pending.values()]);
+  drawArchive(coverage);
  }
  function renderArchiveRankings(results){
   const rankings=recentRankings(results);
@@ -292,7 +304,7 @@ export function createMonitoring(isAuthenticated){
   list.replaceChildren();
   status.textContent=tr('monitoring.status.recentLoading','Chargement des ajouts…');
   const active=()=>request===recentGeneration&&isAuthenticated()&&location.hash==='#historique';
-  const get=async path=>{const r=await apiFetch(path,{cache:'no-store'});if(!r.ok)throw Error();return r.json();};
+  const get=async path=>{const r=await apiFetch(path,{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error();return r.json();};
   const [plex,quven,jellyfin]=await Promise.all([
    ['all','plex'].includes(source)?get('/api/plex/recently-added').catch(()=>null):null,
    ['all','quven'].includes(source)?scanQuvenStorage(get,active,{pageBudget:12}).catch(()=>null):null,
@@ -305,19 +317,20 @@ export function createMonitoring(isAuthenticated){
    ['all','jellyfin'].includes(source)?(jellyfin?.configured===false?tr("monitoring.recent.jellyfinUnconfigured","Jellyfin non configuré"):Array.isArray(jellyfin?.items)?tr("monitoring.recent.sourceCount","{source} : {count} ajouts récents",{source:'Jellyfin',count:jellyfin.items.length}):tr("monitoring.recent.sourceUnavailable","{source} indisponible",{source:'Jellyfin'})):null].filter(Boolean).join(' · ');
   const rows=(items||[]).map(x=>({title:x.title||tr('monitoring.unknownTitle','Titre inconnu'),type:x.type,date:Number.isFinite(x.addedAt)?x.addedAt*1000:null,source:'Plex',tmdbId:plexRecentTmdb(x),poster:recentPlexPoster(x),musicArtwork:x}));
   const quvenRecent=quven?.recent||[];
-  const illustrations=await Promise.all(quvenRecent.slice(0,10).map(async item=>{
-   const path=seerrArtworkPath(item.type,item.tmdbId);
-   if(!path)return null;
-   return lookupArtwork(path);
-  }));
-  if(!active())return;
-  quvenRecent.forEach((x,index)=>rows.push({title:x.title,type:x.type,date:x.addedAt,source:'Quven',tmdbId:x.tmdbId,poster:illustrations[index]||null}));
+  const quvenRows=quvenRecent.map(x=>({title:x.title,type:x.type,date:x.addedAt,source:'Quven',tmdbId:x.tmdbId,poster:null}));
+  rows.push(...quvenRows);
   for(const x of jellyfin?.items||[]){
    const type=({Movie:'movie',Series:'show',Episode:'episode',MusicAlbum:'album'})[x.type]||x.type;
    const date=Date.parse(x.dateCreated);
    rows.push({title:x.title,type,date:Number.isFinite(date)?date:null,source:'Jellyfin',tmdbId:x.tmdbId,poster:x.posterUrl||null});
   }
-  list.replaceChildren(...mergeRecentMedia(rows).sort((a,b)=>(b.date??0)-(a.date??0)).map(x=>historyRow(x.title,[x.source,x.type,x.date?new Date(x.date).toLocaleDateString(currentLocale()):tr('monitoring.unknownDate','Date inconnue')].filter(Boolean).join(' · '),x.poster,'',x.musicArtwork?()=>lazyMusicArtwork(x.musicArtwork):null)));
+  const draw=()=>list.replaceChildren(...mergeRecentMedia(rows).sort((a,b)=>(b.date??0)-(a.date??0)).map(x=>historyRow(x.title,[x.source,x.type,x.date?new Date(x.date).toLocaleDateString(currentLocale()):tr('monitoring.unknownDate','Date inconnue')].filter(Boolean).join(' · '),x.poster,'',x.musicArtwork?()=>lazyMusicArtwork(x.musicArtwork):null)));
+  draw();
+  await Promise.all(quvenRows.slice(0,10).map(async item=>{
+   const path=seerrArtworkPath(item.type,item.tmdbId);
+   if(path)item.poster=await lookupArtwork(path);
+  }));
+  if(active()&&quvenRows.some(x=>x.poster))draw();
  }
  function renderGraphs(){
   const source=el('historique-source').value,hours=Number(el('monitoring-period').value);
@@ -329,7 +342,7 @@ export function createMonitoring(isAuthenticated){
   if(!isAuthenticated()||location.hash!=='#historique')return;
   const request=++graphGeneration;
   try{
-   const r=await apiFetch('/api/monitoring/samples?hours='+encodeURIComponent(el('monitoring-period').value),{cache:'no-store'});
+   const r=await apiFetch('/api/monitoring/samples?hours='+encodeURIComponent(el('monitoring-period').value),{cache:'no-store',signal:AbortSignal.timeout(15000)});
    if(!r.ok)throw Error();
    const data=await r.json();
    if(!Array.isArray(data.items))throw Error();
@@ -345,7 +358,7 @@ export function createMonitoring(isAuthenticated){
   }
  }
  function clearMonitoring(){
-  ++analyticsGeneration;analyticsItems=[];analyticsAvailable=[];
+  ++analyticsGeneration;analyticsItems=[];analyticsAvailable=[];analyticsSelection=null;
   for(const id of ['analytics-kpis','analytics-legend','analytics-breakdown','analytics-hours','analytics-weekdays','analytics-users','analytics-platforms'])el(id)?.replaceChildren();
   for(const id of ['analytics-status','analytics-technical-status']){const node=el(id);if(node)node.textContent=tr('monitoring.status.waiting','En attente');}
   for(const canvas of document.querySelectorAll('.monitoring-analytics-panel canvas'))canvas.getContext('2d')?.clearRect(0,0,canvas.width,canvas.height);

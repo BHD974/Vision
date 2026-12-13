@@ -233,6 +233,46 @@ pub(crate) async fn gateway_library_summary(config: Shared) -> Result<Value, Api
     Ok(json!({"availability":"confirmed","count":artists.len(),"unit":"artists"}))
 }
 
+/// Searches only the local artist inventory, without external lookup or writes.
+pub(crate) async fn gateway_artist_search(config: Shared, query: &str) -> Result<Value, ApiError> {
+    let settings = config
+        .lidarr
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Lidarr non configuré"))?;
+    let client = ArrClient::new(&settings, config.network_policy).await?;
+    let artists: Vec<Value> = client.get_json("/api/v1/artist", ERRORS).await?;
+    Ok(gateway_artist_projection(&artists, query))
+}
+
+fn gateway_artist_projection(artists: &[Value], query: &str) -> Value {
+    let query = query.to_lowercase();
+    let mut matching = artists.iter().filter(|artist| {
+        artist["artistName"]
+            .as_str()
+            .is_some_and(|name| name.to_lowercase().contains(&query))
+    });
+    let results: Vec<Value> = matching
+        .by_ref()
+        .take(20)
+        .map(|artist| {
+            json!({"id":artist["id"].as_u64(),"artistName":artist["artistName"].as_str(),
+                "foreignArtistId":identity(artist),"monitored":artist["monitored"].as_bool()})
+        })
+        .collect();
+    json!({"availability":"confirmed","matches":results,"hasMore":matching.next().is_some(),"readOnly":true})
+}
+
+#[cfg(test)]
+#[test]
+fn gateway_artist_search_hides_private_fields() {
+    let artists = vec![json!({"id":1,"artistName":"Michael Jackson","path":"/private"})];
+    let result = gateway_artist_projection(&artists, "JACKSON");
+    assert_eq!(result["matches"][0]["id"], 1);
+    assert!(!result.to_string().contains("/private"));
+}
+
 /// Looks up artists and checks their MusicBrainz identities against Lidarr's library.
 pub(crate) async fn search(
     State(config): State<Shared>,

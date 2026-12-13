@@ -65,16 +65,31 @@ async fn read_torrents(
             "Authentification qBittorrent refusée",
         ));
     }
-    let mut session = response
-        .headers()
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .filter_map(|header| header.to_str().ok())
-        .filter_map(|header| header.split(';').next())
-        .find(|cookie| cookie.starts_with("SID=") && cookie.len() > 4 && cookie.len() <= 8192)
-        .and_then(|cookie| HeaderValue::from_str(cookie).ok())
+    let session = session_cookie(response.headers())
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Session qBittorrent absente"))?;
-    session.set_sensitive(true);
+    let body = crate::http::bounded_body(
+        response,
+        4096,
+        || {
+            error(
+                StatusCode::BAD_GATEWAY,
+                "Authentification qBittorrent invalide",
+            )
+        },
+        || {
+            error(
+                StatusCode::BAD_GATEWAY,
+                "Authentification qBittorrent interrompue",
+            )
+        },
+    )
+    .await?;
+    if !body.is_empty() && body != b"Ok." {
+        return Err(error(
+            StatusCode::BAD_GATEWAY,
+            "Authentification qBittorrent refusée",
+        ));
+    }
     let result = fetch_torrents(&client, base, session.clone()).await;
     let _ = client
         .post(format!("{base}/api/v2/auth/logout"))
@@ -83,6 +98,22 @@ async fn read_torrents(
         .send()
         .await;
     result
+}
+
+fn session_cookie(headers: &axum::http::HeaderMap) -> Option<HeaderValue> {
+    let mut session = headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .filter_map(|value| value.split(';').next())
+        .find(|cookie| {
+            (cookie.starts_with("SID=") && cookie.len() > 4
+                || cookie.starts_with("QBT_SID=") && cookie.len() > 8)
+                && cookie.len() <= 8192
+        })
+        .and_then(|cookie| HeaderValue::from_str(cookie).ok())?;
+    session.set_sensitive(true);
+    Some(session)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -105,20 +136,15 @@ async fn fetch_torrents(
     session: HeaderValue,
 ) -> Result<Vec<Torrent>, ApiError> {
     let unavailable = || error(StatusCode::BAD_GATEWAY, "Lecture qBittorrent impossible");
-    let mut response = client
+    let response = client
         .get(format!("{base}/api/v2/torrents/info"))
         .header(header::COOKIE, session)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
         .map_err(|_| unavailable())?;
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
-        if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
-            return Err(unavailable());
-        }
-        body.extend_from_slice(&chunk);
-    }
+    let body =
+        crate::http::bounded_body(response, MAX_RESPONSE_BYTES, unavailable, unavailable).await?;
     let mut items: Vec<Torrent> = serde_json::from_slice(&body).map_err(|_| unavailable())?;
     for item in &mut items {
         item.hash = item
@@ -210,6 +236,21 @@ pub(crate) async fn torrents(State(config): State<Shared>) -> Result<Json<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_cookie_accepts_legacy_and_new_names() {
+        for cookie in ["SID=legacy", "QBT_SID=modern"] {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.append(header::SET_COOKIE, HeaderValue::from_static("other=value"));
+            headers.append(header::SET_COOKIE, HeaderValue::from_str(cookie).unwrap());
+            let session = session_cookie(&headers).unwrap();
+            assert_eq!(session.to_str().unwrap(), cookie);
+            assert!(session.is_sensitive());
+        }
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(header::SET_COOKIE, HeaderValue::from_static("SID="));
+        assert!(session_cookie(&headers).is_none());
+    }
 
     #[test]
     fn torrent_summary_excludes_private_upstream_fields() {

@@ -29,6 +29,7 @@ test('Lidarr frontend never stores the API key or auto-creates artists',()=>{
  assert.match(js,/lidarr-confirm-button/);
  assert.match(js,/confirmed:true/);
  assert.match(js,/optionsReady=false/);
- assert.match(js,/apiFetch/);
+ assert.match(js,/readApiJson/);
+ assert.match(fs.readFileSync(path.join(root,'web/api.js'),'utf8'),/await apiFetch\(path,/);
  assert.doesNotMatch(js,/localStorage|sessionStorage|innerHTML|insertAdjacentHTML/);
 });
