@@ -18,9 +18,18 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
       - run: rustup component add rustfmt clippy
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: '22'
+      - name: Select Node.js 22 from the hosted runner tool cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TOOL_CACHE:?}/node"
+          version="$(find "$root" -mindepth 1 -maxdepth 1 -type d -name '22.*' -printf '%f\n' | sort -V | tail -n 1)"
+          test -n "$version"
+          bin="$root/$version/x64/bin"
+          test -x "$bin/node"
+          "$bin/node" -e 'if (process.versions.node.split(".")[0] !== "22") process.exit(1)'
+          printf '%s\n' "$bin" >> "$GITHUB_PATH"
+          "$bin/node" --version
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked --all-targets
