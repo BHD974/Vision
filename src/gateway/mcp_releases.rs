@@ -37,6 +37,15 @@ fn language_hints(title: &str) -> Vec<&'static str> {
     .collect()
 }
 
+fn quality_hints(title: &str) -> Vec<&'static str> {
+    let upper = title.to_uppercase();
+    let tokens: Vec<_> = upper.split(|c: char| !c.is_alphanumeric()).collect();
+    ["480P", "720P", "1080P", "2160P", "AV1", "HEVC", "HDR", "DV"]
+        .into_iter()
+        .filter(|marker| tokens.contains(marker))
+        .collect()
+}
+
 fn project(value: &Value) -> Value {
     let Some(rows) = value.as_array() else {
         return json!({"availability":"unavailable","releases":[],"readOnly":true});
@@ -50,6 +59,7 @@ fn project(value: &Value) -> Value {
             }
             Some(json!({"title":title,"languageHints":language_hints(title),
                 "languageVerified":false,"identityVerified":false,
+                "qualityHints":quality_hints(title),"qualityVerified":false,
                 "size":row["size"].as_u64(),"seeders":row["seeders"].as_u64(),
                 "grabAvailable":false}))
         })
@@ -100,6 +110,17 @@ mod tests {
         assert_eq!(language_hints("Crime.S01.MULTi.VFF"), vec!["VFF", "MULTI"]);
         assert_eq!(language_hints("Crime.VOSTFR"), vec!["VOSTFR"]);
         assert!(language_hints("Crime.VFX").is_empty());
+    }
+
+    #[test]
+    fn quality_markers_are_hints_only() {
+        assert_eq!(
+            quality_hints("Example.1080p.AV1.HDR"),
+            vec!["1080P", "AV1", "HDR"]
+        );
+        assert!(quality_hints("Example.1080px").is_empty());
+        let result = project(&json!([{"title":"Example.1080p"}]));
+        assert_eq!(result["releases"][0]["qualityVerified"], false);
     }
 
     #[test]

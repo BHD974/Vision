@@ -3,9 +3,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 pub(super) fn assessment(raw: Option<&Value>) -> Value {
-    let Some(raw) = raw.and_then(Value::as_str) else {
-        return json!({"coverage":"unknown","multi":null,"french":null,"vff":null,"vfq":null});
-    };
+    let raw = raw.and_then(Value::as_str).unwrap_or_default();
+    let mut vff = None;
+    let mut vfq = None;
+    let mut original = None;
     let mut codes = BTreeSet::new();
     let mut unknown = false;
     for part in raw
@@ -13,6 +14,19 @@ pub(super) fn assessment(raw: Option<&Value>) -> Value {
         .filter(|p| !p.trim().is_empty())
     {
         let code = match part.trim().to_ascii_lowercase().as_str() {
+            "vff" => {
+                vff = Some(true);
+                "fr"
+            }
+            "vfq" => {
+                vfq = Some(true);
+                "fr"
+            }
+            "vo" => {
+                original = Some(true);
+                unknown = true;
+                continue;
+            }
             "fr" | "fra" | "fre" | "french" => "fr",
             "en" | "eng" | "english" => "en",
             "ja" | "jpn" | "japanese" => "ja",
@@ -41,7 +55,7 @@ pub(super) fn assessment(raw: Option<&Value>) -> Value {
     };
     json!({"coverage":if complete {"recognized"} else if codes.is_empty() {"unknown"} else {"partial"},
         "source":"arrMediaInfo","languages":codes,"multi":multi,"french":french,
-        "vff":null,"vfq":null,"originalVersion":null})
+        "vff":vff,"vfq":vfq,"originalVersion":original})
 }
 
 #[cfg(test)]

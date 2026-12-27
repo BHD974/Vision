@@ -42,3 +42,21 @@ pub(super) async fn check_session(
     );
     Ok(response)
 }
+
+/// Requires a real administrator session even during initial setup.
+pub(super) async fn check_registered_session(
+    State(config): State<Shared>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let valid = config.admin.read().await.as_ref().is_some_and(|admin| {
+        crate::security::session::session_ok(request.headers(), &config, admin)
+    });
+    if !valid {
+        return Err(error(
+            StatusCode::UNAUTHORIZED,
+            "Connexion administrateur requise",
+        ));
+    }
+    Ok(next.run(request).await)
+}

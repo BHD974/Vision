@@ -49,7 +49,7 @@ impl<T> JsonFile<T> {
             file.write_all(bytes).await?;
             file.sync_all().await?;
             drop(file);
-            tokio::fs::rename(&temp, &self.path).await
+            commit_file(&temp, &self.path)
         }
         .await;
         if result.is_err() {
@@ -67,6 +67,21 @@ impl<T> JsonFile<T> {
         let bytes = serde_json::to_vec(value).map_err(std::io::Error::other)?;
         self.save_bytes(&bytes).await
     }
+}
+
+// Once the temporary data is synchronized, finish the local commit without an
+// async cancellation point that could release the caller's document lock.
+fn commit_file(temp: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let directory = std::fs::File::open(
+        path.parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new(".")),
+    )?;
+    std::fs::rename(temp, path)?;
+    #[cfg(unix)]
+    directory.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]

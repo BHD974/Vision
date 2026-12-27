@@ -15,7 +15,10 @@ test('entry point and all module imports resolve to named exports',()=>{visit(pa
 
 test('every imported module has an explicit HTTP route',()=>{
  visit(path.join(root,'entry.js'));
- const router=fs.readFileSync(path.resolve(root,'../app.rs'),'utf8');
+ const app=fs.readFileSync(path.resolve(root,'../app.rs'),'utf8');
+ // Bundled public assets are explicitly merged from the media route module.
+ assert.ok(app.includes('.merge(media_routes::bundled_assets())'),'bundled assets not mounted');
+ const router=app+'\n'+fs.readFileSync(path.resolve(root,'../app/media_routes.rs'),'utf8');
  const routes=new Set(Array.from(router.matchAll(/\.route\(\s*"([^"]+)"/g),m=>m[1]));
  for(const file of modules.keys()){
   const url=file===path.join(root,'entry.js')?'/dashboard.js':'/web/'+path.relative(root,file).split(path.sep).join('/');

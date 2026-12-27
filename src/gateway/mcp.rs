@@ -1,6 +1,6 @@
 //! Optional stateless JSON-RPC MCP transport, sharing Gateway authorization.
 use super::{
-    auth::{GrantedOrigin, GrantedScopes},
+    auth::{GrantedCredential, GrantedOrigin, GrantedScopes},
     *,
 };
 use axum::{extract::Query, Extension};
@@ -19,10 +19,17 @@ mod insights;
 use catalog::{rpc_error, schema, TOOLS};
 #[path = "mcp_arr_candidates.rs"]
 mod arr_candidates;
+pub(super) use arr_candidates::{
+    candidate_reference, fingerprint, override_reasons, review, review_checked,
+};
 #[path = "mcp_arr_history.rs"]
 mod arr_history;
+#[path = "mcp_arr_lookup.rs"]
+mod arr_lookup;
 #[path = "mcp_arr_profiles.rs"]
 mod arr_profiles;
+#[path = "mcp_catalog_index.rs"]
+mod catalog_index;
 #[path = "mcp_collections.rs"]
 mod collections;
 #[path = "mcp_compare.rs"]
@@ -32,7 +39,7 @@ mod director;
 #[path = "mcp_health.rs"]
 mod health;
 #[path = "mcp_history.rs"]
-mod history;
+pub(super) mod history;
 #[path = "mcp_person_search.rs"]
 mod person_search;
 #[path = "mcp_portainer.rs"]
@@ -48,40 +55,71 @@ mod tmdb_collection;
 #[path = "mcp_web.rs"]
 mod web;
 
-const PROTOCOL: &str = "2025-03-26";
+#[path = "mcp_accept.rs"]
+mod accept;
+#[path = "mcp_diagnostics.rs"]
+pub(super) mod diagnostics;
+#[path = "mcp_dispatch.rs"]
+mod dispatch;
+
+#[path = "mcp_protocol.rs"]
+mod protocol;
+
+/// Signals that the stateless transport has no server event stream.
+pub(super) async fn no_stream() -> impl axum::response::IntoResponse {
+    use axum::http::header::ALLOW;
+    (StatusCode::METHOD_NOT_ALLOWED, [(ALLOW, "POST")])
+}
+
 /// Handles only explicitly allowed MCP methods; never dispatches arbitrary HTTP routes.
 pub(super) async fn handle(
     State(c): State<Shared>,
     Extension(scopes): Extension<GrantedScopes>,
     Extension(origin): Extension<GrantedOrigin>,
+    Extension(credential): Extension<GrantedCredential>,
     headers: axum::http::HeaderMap,
-    Json(input): Json<Value>,
+    payload: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<axum::response::Response, ApiError> {
     use axum::response::IntoResponse;
-    if !c.gateway.settings.read().await.mcp_enabled {
-        return Err(error(StatusCode::NOT_FOUND, "MCP désactivé"));
+    if !accept::accepts_json(&headers) {
+        return Ok(StatusCode::NOT_ACCEPTABLE.into_response());
     }
-    // Native clients have no browser Origin or Referer; reject browser contexts.
-    if headers.contains_key(axum::http::header::ORIGIN)
-        || headers.contains_key(axum::http::header::REFERER)
-    {
-        return Err(error(StatusCode::FORBIDDEN, "Origine MCP interdite"));
+    let input = match payload {
+        Ok(Json(value)) => value,
+        Err(axum::extract::rejection::JsonRejection::JsonSyntaxError(_)) => {
+            let body = rpc_error(Value::Null, -32700, "JSON invalide");
+            return Ok((StatusCode::BAD_REQUEST, body).into_response());
+        }
+        Err(rejection) => return Ok(rejection.into_response()),
+    };
+    // Do not process modern per-request messages under legacy semantics.
+    let per_request = input["params"]["_meta"]
+        .get("io.modelcontextprotocol/protocolVersion")
+        .is_some();
+    if per_request || (input["method"] != "initialize" && !protocol::accepts_header(&headers)) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Version MCP non prise en charge",
+        ));
     }
     let id = input.get("id").cloned().unwrap_or(Value::Null);
-    let allowed = |scope: &str| scopes.0.iter().any(|value| value == scope);
     if !input.is_object()
+        || input.get("result").is_some()
+        || input.get("error").is_some()
         || input["jsonrpc"] != "2.0"
-        || !input["method"].is_string()
-        || !(id.is_null() || id.is_string() || id.is_number())
+        || input["method"].as_str().is_none_or(str::is_empty)
+        || !(id.is_null() || id.is_string() || id.is_i64() || id.is_u64())
     {
         return Ok(rpc_error(Value::Null, -32600, "Requête invalide").into_response());
     }
+    let notification = input["method"]
+        .as_str()
+        .is_some_and(|method| method.starts_with("notifications/"));
+    let meta_valid = input["params"].get("_meta").is_none_or(Value::is_object);
     if input.get("id").is_none() {
         // Only MCP notifications are eligible for a response-free acknowledgement.
         // Never allow omitted IDs to bypass tool-call validation and authorization.
-        if input["method"] == "notifications/initialized"
-            && input.get("params").is_none_or(Value::is_object)
-        {
+        if notification && meta_valid && input.get("params").is_none_or(Value::is_object) {
             return Ok(StatusCode::ACCEPTED.into_response());
         }
         return Ok(rpc_error(Value::Null, -32600, "Notification invalide").into_response());
@@ -89,14 +127,15 @@ pub(super) async fn handle(
     if id.is_null() {
         return Ok(rpc_error(id, -32600, "Identifiant requis").into_response());
     }
-    if input["method"] == "notifications/initialized" {
+    if notification {
         return Ok(
             rpc_error(id, -32600, "Notification avec identifiant interdite").into_response(),
         );
     }
-    if input["method"] == "tools/call"
-        && (!input["params"].is_object() || !input["params"]["name"].is_string())
-    {
+    if !meta_valid {
+        return Ok(rpc_error(id, -32602, "Métadonnées MCP invalides").into_response());
+    }
+    if input["method"] == "tools/call" && call_name(&input["params"], true).is_none() {
         return Ok(rpc_error(id, -32602, "Paramètres d'outil invalides").into_response());
     }
     if matches!(input["method"].as_str(), Some("ping" | "tools/list"))
@@ -106,289 +145,221 @@ pub(super) async fn handle(
     {
         return Ok(rpc_error(id, -32602, "Paramètres MCP invalides").into_response());
     }
-    let result = match input["method"].as_str() {
-        Some("initialize") => {
-            let params = &input["params"];
-            if !params["protocolVersion"].is_string()
-                || !params["capabilities"].is_object()
-                || !params["clientInfo"]["name"].is_string()
-                || !params["clientInfo"]["version"].is_string()
-            {
-                return Ok(rpc_error(id, -32602, "Initialisation invalide").into_response());
-            }
-            if params["protocolVersion"] != PROTOCOL {
-                return Ok(rpc_error(id, -32602, "Version MCP non prise en charge").into_response());
-            }
-            json!({"protocolVersion":PROTOCOL,"capabilities":{"tools":{}},
-                "serverInfo":{"name":"Vision","version":env!("CARGO_PKG_VERSION")}})
+    // The complete scoped registry fits in one page and never issues cursors.
+    if input["method"] == "tools/list" && input["params"].get("cursor").is_some() {
+        return Ok(rpc_error(id, -32602, "Curseur MCP invalide").into_response());
+    }
+    if input["method"] == "initialize" {
+        return Ok(
+            diagnostics::initialize(c, scopes, origin, credential, input, id)
+                .await?
+                .into_response(),
+        );
+    }
+    Ok(dispatch::dispatch(c, scopes, origin, credential, input, id)
+        .await?
+        .into_response())
+}
+
+#[path = "gateway_rest_tools.rs"]
+pub(super) mod rest;
+
+fn call_name(input: &Value, allow_meta: bool) -> Option<&str> {
+    let object = input.as_object()?;
+    for (key, value) in object {
+        match key.as_str() {
+            "name" => {}
+            "arguments" if value.is_object() => {}
+            "_meta" if allow_meta && value.is_object() => {}
+            _ => return None,
         }
-        Some("ping") => json!({}),
-        Some("tools/list") => json!({"tools":TOOLS.iter().filter(|(_,scope,_)|allowed(scope))
-            .map(|(name,_,description)|json!({"name":name,"description":description,"inputSchema":schema(name)}))
-            .collect::<Vec<_>>()}),
-        Some("tools/call") => {
-            let name = input["params"]["name"].as_str().unwrap_or_default();
-            if !TOOLS
-                .iter()
-                .any(|(tool, scope, _)| *tool == name && allowed(scope))
+    }
+    input["name"].as_str().filter(|name| !name.is_empty())
+}
+
+pub(super) fn effective_tools(scopes: &GrantedScopes, enabled: bool) -> Vec<&'static str> {
+    TOOLS
+        .iter()
+        .filter(|(name, _, _)| enabled && tool_allowed(scopes, name))
+        .map(|(name, _, _)| *name)
+        .collect()
+}
+
+/// Describes the actual inbound transports for this credential, not callable agents.
+pub(super) fn transport_capabilities(scopes: &GrantedScopes, enabled: bool) -> Value {
+    let allowed = enabled && scopes.0.iter().any(|scope| scope == "mcp");
+    let inbound = if allowed {
+        json!([
             {
-                return Ok(rpc_error(id, -32602, "Outil indisponible ou interdit").into_response());
-            }
-            let args = input["params"]
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            if !args.is_object() {
-                return Ok(rpc_error(id, -32602, "Arguments d'outil invalides").into_response());
-            }
-            if !matches!(
-                name,
-                "vision_propose"
-                    | "vision_proposal_status"
-                    | "vision_proposal_list"
-                    | "vision_portainer"
-                    | "vision_search_media"
-                    | "vision_movie_details"
-                    | "vision_episode_details"
-                    | "vision_series_details"
-                    | "vision_music_search"
-                    | "vision_music_discovery"
-                    | "vision_wikipedia_search"
-                    | "vision_wikipedia_read"
-                    | "vision_wikidata_search"
-                    | "vision_tmdb_search"
-                    | "vision_tmdb_person_search"
-                    | "vision_tvdb_search"
-                    | "vision_catalog_compare"
-                    | "vision_collection_audit"
-                    | "vision_tmdb_collection"
-                    | "vision_tmdb_director"
-                    | "vision_watch_history"
-                    | "vision_arr_history"
-                    | "vision_release_search"
-                    | "vision_arr_profiles"
-                    | "vision_release_policy"
-                    | "vision_arr_release_candidates"
-            ) && !args.as_object().is_some_and(|obj| obj.is_empty())
+                "kind":"mcp","direction":"inbound","path":"/api/gateway/v1/mcp",
+                "protocolVersions":protocol::SUPPORTED,"stateless":true,
+                "serverEventStream":false,"toolsDiscovery":true,"toolsCall":true
+            },
             {
-                return Ok(rpc_error(id, -32602, "Arguments invalides").into_response());
+                "kind":"rest","direction":"inbound","listPath":"/api/gateway/v1/tools",
+                "callPath":"/api/gateway/v1/tools/call","toolsDiscovery":true,"toolsCall":true
             }
-            let output = match name {
-                "vision_music_discovery" => {
-                    let Some(args) = media::music_query(args) else {
-                        return Ok(rpc_error(id, -32602, "Invalid music arguments").into_response());
-                    };
-                    media::music_discovery(c, args).await
-                }
-                "vision_series_details" => {
-                    let Ok(args) = serde_json::from_value::<media::SeriesArgs>(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid series arguments").into_response()
-                        );
-                    };
-                    if args.series_id == 0 {
-                        return Ok(rpc_error(id, -32602, "Invalid series ID").into_response());
-                    }
-                    media::series_details(c, args).await
-                }
-                "vision_episode_details" => {
-                    let Ok(args) = serde_json::from_value::<media::EpisodeArgs>(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid episode arguments").into_response()
-                        );
-                    };
-                    if args.series_id == 0 || args.episode_id == 0 {
-                        return Ok(rpc_error(id, -32602, "Invalid episode ID").into_response());
-                    }
-                    media::episode_details(c, args).await
-                }
-                "vision_movie_details" => {
-                    let Ok(args) = serde_json::from_value::<media::MovieArgs>(args) else {
-                        return Ok(rpc_error(id, -32602, "Invalid movie arguments").into_response());
-                    };
-                    if args.id == 0 {
-                        return Ok(rpc_error(id, -32602, "Invalid movie ID").into_response());
-                    }
-                    media::movie_details(c, args.id).await
-                }
-                "vision_search_media" | "vision_music_search" => {
-                    let Ok(args) = serde_json::from_value::<media_search::SearchArgs>(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid search arguments").into_response()
-                        );
-                    };
-                    if !args.valid(name == "vision_music_search") {
-                        return Ok(rpc_error(id, -32602, "Invalid search query").into_response());
-                    }
-                    if name == "vision_music_search" {
-                        let outcome = tokio::time::timeout(
-                            std::time::Duration::from_secs(12),
-                            crate::app::lidarr::gateway_artist_search(c, args.query.trim()),
-                        )
-                        .await;
-                        outcome
-                            .ok()
-                            .and_then(Result::ok)
-                            .unwrap_or_else(|| json!({"availability":"unavailable","matches":[]}))
-                    } else {
-                        media_search::search_media(c, args).await
-                    }
-                }
-                "vision_wikipedia_search" => {
-                    let Some(args) = web::search_args(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid Wikipedia search").into_response()
-                        );
-                    };
-                    web::wikipedia_search(c, args).await
-                }
-                "vision_wikidata_search" => {
-                    let Some(args) = web::search_args(args) else {
-                        return Ok(rpc_error(id, -32602, "Invalid Wikidata search").into_response());
-                    };
-                    web::wikidata_search(c, args).await
-                }
-                "vision_wikipedia_read" => {
-                    let Some(args) = web::read_args(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid Wikipedia article").into_response()
-                        );
-                    };
-                    web::wikipedia_read(c, args).await
-                }
-                "vision_tmdb_search" | "vision_tmdb_person_search" => {
-                    let Some(args) = web::search_args(args) else {
-                        return Ok(rpc_error(id, -32602, "Invalid TMDb search").into_response());
-                    };
-                    if name == "vision_tmdb_search" {
-                        providers::tmdb_search(c, args).await
-                    } else {
-                        person_search::search(c, args).await
-                    }
-                }
-                "vision_tvdb_search" => {
-                    let Some(args) = providers::tvdb_args(args) else {
-                        return Ok(rpc_error(id, -32602, "Invalid TheTVDB search").into_response());
-                    };
-                    providers::tvdb_search(c, args).await
-                }
-                "vision_tmdb_collection" | "vision_tmdb_director" | "vision_collection_audit" => {
-                    let Ok(result) = collections::dispatch(c, name, args).await else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid collection arguments").into_response()
-                        );
-                    };
-                    result
-                }
-                "vision_catalog_compare" => {
-                    let Some(args) = compare::parse(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid catalog comparison").into_response()
-                        );
-                    };
-                    compare::catalog_compare(c, args).await
-                }
-                "vision_arr_release_candidates" => {
-                    let Some(args) = arr_candidates::parse(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid ARR release candidate request")
-                                .into_response(),
-                        );
-                    };
-                    arr_candidates::read_candidates(c, args).await
-                }
-                "vision_release_policy" => {
-                    let Some(args) = release_policy::parse(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid release policy request").into_response()
-                        );
-                    };
-                    release_policy::assess(c, args).await
-                }
-                "vision_arr_profiles" => {
-                    let Some(args) = arr_profiles::parse(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid ARR profiles request").into_response()
-                        );
-                    };
-                    arr_profiles::read_profiles(c, args).await
-                }
-                "vision_release_search" => {
-                    let Some(args) = releases::parse(args) else {
-                        return Ok(rpc_error(id, -32602, "Invalid release search").into_response());
-                    };
-                    releases::search(c, args).await
-                }
-                "vision_arr_history" => {
-                    let Some(args) = arr_history::parse(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid ARR history arguments").into_response()
-                        );
-                    };
-                    arr_history::read_history(c, args).await
-                }
-                "vision_watch_history" => {
-                    let Some(args) = history::parse(args) else {
-                        return Ok(
-                            rpc_error(id, -32602, "Invalid history arguments").into_response()
-                        );
-                    };
-                    history::read_history(c, args).await
-                }
-                "vision_media_doctor" => insights::media_doctor(c).await,
-                "vision_discovery" => insights::discovery(c).await,
-                "vision_activity" => context::activity(State(c)).await.0,
-                "vision_downloads" => context::downloads(State(c)).await.0,
-                "vision_trends" => context::trends(State(c)).await.0,
-                "vision_playback" => extended::playback(State(c)).await.0,
-                "vision_storage" => extended::storage(State(c)).await.0,
-                "vision_tdarr" => extended::tdarr(State(c)).await.0,
-                "vision_requests" => extended::requests(State(c)).await.0,
-                "vision_objectives" => extended::objectives(State(c)).await.0,
-                "vision_status" => context::status().await.0,
-                "vision_integrations" => context::integrations(State(c)).await.0,
-                "vision_integration_health" => health::inspect(c).await,
-                "vision_libraries" => context::libraries(State(c)).await.0,
-                "vision_analysis" => context::intelligence(State(c)).await.0,
-                "vision_portainer" => match portainer::inspect(&c, args).await {
-                    Ok(data) => data,
-                    Err(()) => {
-                        return Ok(
-                            rpc_error(id, -32602, "Arguments Portainer invalides").into_response()
-                        )
-                    }
-                },
-                "vision_context" => {
-                    assessment::context(
-                        State(c),
-                        Extension(scopes),
-                        Query(assessment::ContextQuery { detail: None }),
-                    )
-                    .await?
-                    .0
-                }
-                "vision_proposal_status" => proposal_status::read(c, origin, args).await,
-                "vision_proposal_list" => proposal_status::list(c, origin, args).await,
-                "vision_propose" => {
-                    let Ok(proposal) = serde_json::from_value::<proposal::ProposalInput>(args)
-                    else {
-                        return Ok(rpc_error(id, -32602, "Proposition invalide").into_response());
-                    };
-                    match approvals::propose(State(c), Extension(origin), Json(proposal)).await {
-                        Ok(response) => response.0,
-                        Err(_) => {
-                            let result = json!({"content":[{"type":"text",
-                                "text":"Proposition refusée ou indisponible"}],"isError":true});
-                            return Ok(Json(json!({"jsonrpc":"2.0","id":id,"result":result}))
-                                .into_response());
-                        }
-                    }
-                }
-                _ => return Ok(rpc_error(id, -32601, "Outil inconnu").into_response()),
-            };
-            json!({"content":[{"type":"text","text":output.to_string()}],"isError":false})
-        }
-        _ => return Ok(rpc_error(id, -32601, "Méthode inconnue").into_response()),
+        ])
+    } else {
+        json!([])
     };
-    Ok(Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response())
+    json!({
+        "role":"toolServer","inbound":inbound,
+        "outboundAgents":[],"orchestrationEnabled":false,
+        "clientIdentityVerified":false,"permissionSource":"authenticatedKey"
+    })
+}
+
+fn accepts_tool_arguments(name: &str) -> bool {
+    matches!(
+        name,
+        "vision_requests"
+            | "vision_public_advisory"
+            | "vision_seerr_options"
+            | "vision_propose"
+            | "vision_proposal_status"
+            | "vision_proposal_list"
+            | "vision_operation_confirmation"
+            | "vision_portainer"
+            | "vision_search_media"
+            | "vision_libraries"
+            | "vision_quality_inventory"
+            | "vision_movie_details"
+            | "vision_episode_details"
+            | "vision_series_details"
+            | "vision_music_search"
+            | "vision_music_history"
+            | "vision_music_discography"
+            | "vision_music_albums"
+            | "vision_music_discovery"
+            | "vision_wikipedia_search"
+            | "vision_wikipedia_read"
+            | "vision_wikidata_search"
+            | "vision_tmdb_search"
+            | "vision_tmdb_person_search"
+            | "vision_tvdb_search"
+            | "vision_catalog_compare"
+            | "vision_unwatched_media"
+            | "vision_plex_watch_status"
+            | "vision_plex_live_catalogue"
+            | "vision_watch_history"
+            | "vision_arr_history"
+            | "vision_release_search"
+            | "vision_arr_profiles"
+            | "vision_arr_lookup"
+            | "vision_release_policy"
+            | "vision_arr_queue"
+            | "vision_arr_release_candidates"
+    ) || collections::handles(name)
+}
+
+fn tool_allowed(scopes: &GrantedScopes, name: &str) -> bool {
+    if name == "vision_operation_confirmation" {
+        return scopes.0.iter().any(|scope| scope == "mcp")
+            && instructions::has_action_scope(&scopes.0);
+    }
+    TOOLS
+        .iter()
+        .any(|(tool, scope, _)| *tool == name && scopes.0.iter().any(|s| s == scope))
+}
+
+#[cfg(test)]
+mod registry_tests {
+    use super::*;
+
+    #[test]
+    fn discovery_matches_dispatch_for_each_grant_and_revision() {
+        for scope in SCOPES {
+            let grants = GrantedScopes(vec!["mcp".into(), scope.into()]);
+            assert!(effective_tools(&grants, false).is_empty());
+            let names = effective_tools(&grants, true);
+            for (name, _, _) in TOOLS {
+                assert_eq!(names.contains(&name), tool_allowed(&grants, name));
+            }
+        }
+        for revision in protocol::SUPPORTED {
+            assert_eq!(protocol::negotiate(&json!(revision)), Some(*revision));
+            let params = json!({"name":"vision_status","_meta":{"progressToken":1}});
+            assert_eq!(call_name(&params, true), Some("vision_status"));
+            assert!(call_name(&params, false).is_none());
+        }
+        let forged = json!({"name":"vision_status","method":"execute"});
+        assert!(call_name(&forged, true).is_none());
+        assert!(call_name(&forged, false).is_none());
+    }
+
+    #[test]
+    fn transport_capabilities_distinguish_inbound_from_outbound() {
+        let grants = GrantedScopes(vec!["mcp".into(), "status".into()]);
+        let report = transport_capabilities(&grants, true);
+        assert_eq!(report["inbound"][0]["kind"], "mcp");
+        assert_eq!(
+            report["inbound"][0]["protocolVersions"],
+            json!(protocol::SUPPORTED)
+        );
+        assert_eq!(report["inbound"][1]["kind"], "rest");
+        assert_eq!(report["outboundAgents"], json!([]));
+        assert_eq!(report["orchestrationEnabled"], false);
+        assert_eq!(report["clientIdentityVerified"], false);
+        for report in [
+            transport_capabilities(&grants, false),
+            transport_capabilities(&GrantedScopes(vec!["status".into()]), true),
+        ] {
+            assert_eq!(report["inbound"], json!([]));
+        }
+    }
+
+    #[test]
+    fn registry_has_unique_names_and_object_schemas() {
+        let mut names = std::collections::HashSet::new();
+        for (name, _, _) in TOOLS {
+            assert!(names.insert(name));
+            assert!((1..=128).contains(&name.len()));
+            assert!(name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)));
+            let input = schema(name);
+            assert_eq!(input["type"], "object");
+            assert!(input["properties"].is_object());
+        }
+    }
+
+    #[test]
+    fn personal_history_requires_explicit_permission() {
+        let playback = GrantedScopes(vec!["playback".into()]);
+        let personal = GrantedScopes(vec!["personal_history".into()]);
+        assert!(tool_allowed(&playback, "vision_playback"));
+        assert!(!tool_allowed(&playback, "vision_watch_history"));
+        assert!(tool_allowed(&personal, "vision_watch_history"));
+        assert!(!tool_allowed(&personal, "vision_playback"));
+        let global = GrantedScopes(vec!["global_history".into()]);
+        let name = "vision_unwatched_media";
+        assert!(tool_allowed(&global, name));
+        assert!(!tool_allowed(&personal, name));
+        assert!(!tool_allowed(&playback, name));
+        assert!(!tool_allowed(&global, "vision_watch_history"));
+        let current = "vision_plex_watch_status";
+        assert!(tool_allowed(&personal, current));
+        assert!(!tool_allowed(&global, current));
+        assert!(!tool_allowed(&playback, current));
+        assert!(accepts_tool_arguments(current));
+    }
+
+    #[test]
+    fn seerr_options_require_the_explicit_delegation_grant() {
+        let read = GrantedScopes(vec!["mcp".into(), "requests".into()]);
+        let delegated = GrantedScopes(vec!["mcp".into(), "execute_seerr_request".into()]);
+        assert!(!tool_allowed(&read, "vision_seerr_options"));
+        assert!(tool_allowed(&delegated, "vision_seerr_options"));
+    }
+
+    #[test]
+    fn registry_denies_unknown_tools_and_ungranted_scopes() {
+        let scopes = GrantedScopes(vec!["status".into()]);
+        assert!(tool_allowed(&scopes, "vision_status"));
+        assert!(!tool_allowed(&scopes, "vision_propose"));
+        assert!(!tool_allowed(&scopes, "vision_watch_history"));
+        assert!(!tool_allowed(&scopes, "unknown_tool"));
+        assert!(!tool_allowed(&GrantedScopes(vec![]), "vision_status"));
+    }
 }

@@ -11,6 +11,7 @@ COPY --from=planner /app/recipe.json recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+ARG VISION_BUILD_SHA
 RUN cargo build --release --locked
 
 FROM debian:bookworm-slim

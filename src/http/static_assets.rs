@@ -12,6 +12,8 @@ pub(crate) async fn logo() -> ([(header::HeaderName, &'static str); 2], &'static
         include_bytes!("../logo.png"),
     )
 }
+mod seerr_prefs;
+pub(crate) use seerr_prefs::seerr_prefs_js;
 #[path = "static_assets/logos.rs"]
 mod logos;
 pub(crate) use logos::*;
@@ -60,7 +62,6 @@ pub(crate) async fn dashboard_js() -> ([(header::HeaderName, &'static str); 1], 
         include_str!("../web/entry.js"),
     )
 }
-
 /// Serves the local Gateway management module.
 pub(crate) async fn gateway_module_js() -> ([(header::HeaderName, &'static str); 1], &'static str) {
     (
@@ -72,6 +73,9 @@ pub(crate) async fn gateway_module_js() -> ([(header::HeaderName, &'static str);
 #[path = "static_assets/web_intelligence.rs"]
 mod web_intelligence;
 pub(crate) use web_intelligence::web_intelligence_js;
+#[path = "static_assets/jarvis_instructions.rs"]
+mod jarvis_instructions;
+pub(crate) use jarvis_instructions::jarvis_instructions_js;
 
 pub(crate) async fn dashboard_api_js() -> ([(header::HeaderName, &'static str); 1], &'static str) {
     (
@@ -79,7 +83,6 @@ pub(crate) async fn dashboard_api_js() -> ([(header::HeaderName, &'static str); 
         include_str!("../web/api.js"),
     )
 }
-
 /// Serves the authenticated read-only discovery frontend module.
 pub(crate) async fn discovery_module_js() -> ([(header::HeaderName, &'static str); 1], &'static str)
 {
@@ -88,7 +91,6 @@ pub(crate) async fn discovery_module_js() -> ([(header::HeaderName, &'static str
         include_str!("../web/js/discovery.js"),
     )
 }
-
 /// Serves Deezer catalogue settings frontend.
 pub(crate) async fn deezer_module_js() -> ([(header::HeaderName, &'static str); 1], &'static str) {
     (

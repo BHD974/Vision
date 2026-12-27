@@ -8,6 +8,107 @@ export function createGotify(isAuthenticated) {
  let configured = false;
  let deliveryWasEnabled = false;
  let storedPreferences = null;
+ const categoryNames = ['movies','series','anime','music'];
+ let categoryRevision = 0;
+ const categoryForm = el('notification-categories');
+ const categoryStatus = el('notification-categories-status');
+ let codecPanel = null;
+ function showCodecWait(policy, configured) {
+  codecPanel?.remove();
+  codecPanel = null;
+  if (!configured) return;
+  const panel = document.createElement('fieldset');
+  panel.className = 'codec-options';
+  const legend = document.createElement('legend');
+  legend.textContent = tr('gotify.wait.title');
+  panel.append(legend);
+  function checkbox(name, value, text, checked) {
+   const label = document.createElement('label');
+   const input = document.createElement('input');
+   input.type = 'checkbox';
+   input.name = name;
+   if (name !== 'allowedCodec') input.role = 'switch';
+   input.value = value;
+   input.checked = checked;
+   const caption = document.createElement('span');
+   caption.textContent = text;
+   label.append(input, caption);
+   panel.append(label);
+  }
+  function select(name, labelKey, options, selected) {
+   const label = document.createElement('label');
+   const input = document.createElement('select');
+   input.name = name;
+   for (const [value, text] of options) input.add(new Option(text, value));
+   input.value = String(selected);
+   label.append(tr(labelKey)+' ', input);
+   panel.append(label);
+  }
+  checkbox('waitCodec','1',tr('gotify.wait.enable'),policy?.enabled === true);
+  const codecs = {AV1:'AV1',H265:'HEVC / H.265',H264:'AVC / H.264',VP9:'VP9','MPEG-2':'MPEG-2','VC-1':'VC-1'};
+  for (const [value,label] of Object.entries(codecs)) {
+   checkbox('allowedCodec',value,label,policy?.codecs?.includes(value) === true);
+  }
+  const hours = [1,6,12,24,48,72].map(n=>[String(n),n+' h']);
+  hours.push(['',tr('gotify.wait.unlimited')]);
+  select('waitHours','gotify.wait.hours',hours,policy?.hours ?? '');
+  select('waitExpiry','gotify.wait.expiry',[
+   ['send',tr('gotify.wait.send')],['warn',tr('gotify.wait.warn')],['wait',tr('gotify.wait.keep')]
+  ],policy?.expiry ?? 'wait');
+  checkbox('waitSeason','1',tr('gotify.wait.group'),policy?.groupSeason === true);
+  el('notification-categories-save').before(panel);
+  codecPanel = panel;
+ }
+ function enableCategories(enabled) {
+  for(const control of categoryForm.elements) control.disabled = !enabled;
+ }
+ async function loadCategories() {
+  const g = generation, revision = ++categoryRevision;
+  enableCategories(false);
+  try {
+   const [data,tdarr] = await Promise.all([
+    request('/api/settings/notifications/categories'),
+    request('/api/settings/tdarr').catch(()=>null)
+   ]);
+   if(!current(g) || revision !== categoryRevision) return;
+   for(const name of categoryNames) {
+    el('notification-'+name+'-enabled').checked = data[name].enabled !== false;
+    el('notification-'+name+'-delay').value = String(data[name].delayMinutes);
+    el('notification-'+name+'-priority').value = data[name].priority ?? '';
+   }
+   showCodecWait(data.tdarr,tdarr?.configured === true);
+   categoryForm.dataset.loaded = '1';
+   enableCategories(true);
+  } catch(error) {
+   if(current(g) && revision === categoryRevision) categoryStatus.textContent = error.message;
+  }
+ }
+ categoryForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(!isAuthenticated() || el('notification-categories-save').disabled || !categoryForm.reportValidity()) return;
+  const g = generation;
+  const data = Object.fromEntries(categoryNames.map(name=>{
+   const priority = el('notification-'+name+'-priority').value;
+   return [name,{enabled:el('notification-'+name+'-enabled').checked,delayMinutes:Number(el('notification-'+name+'-delay').value),priority:priority===''?null:Number(priority)}];
+  }));
+  if (codecPanel) {
+   const form = new FormData(categoryForm);
+   const hours = form.get('waitHours');
+   data.tdarr = {enabled:form.has('waitCodec'),codecs:form.getAll('allowedCodec'),
+    hours:hours ? Number(hours) : null, expiry:form.get('waitExpiry'),groupSeason:form.has('waitSeason')};
+   if (data.tdarr.enabled && !data.tdarr.codecs.length) {
+    categoryStatus.textContent = tr('gotify.wait.required');
+    return;
+   }
+  }
+  enableCategories(false);
+  try {
+   await request('/api/settings/notifications/categories',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+   if(current(g)) categoryStatus.textContent = tr('gotify.pref.saved','Préférences enregistrées.');
+  } catch(error) {
+   if(current(g)) categoryStatus.textContent = error.message;
+  } finally { if(current(g)) enableCategories(true); }
+ });
  const current = request => isAuthenticated() && generation === request;
  const tests = ['gotify-send-test','gotify-test-movie','gotify-test-series','gotify-test-anime'];
  const controls = ['gotify-test','gotify-save',...tests];
@@ -23,7 +124,9 @@ export function createGotify(isAuthenticated) {
   el('gotify-pref-summary-row').hidden = !el('gotify-pref-group').checked;
  }
  function clearGotifyPrivateData() {
-  generation++; settingsRequest++; preferencesRequest++;
+  generation++; settingsRequest++; preferencesRequest++; categoryRevision++;
+  showCodecWait(null,false);
+  categoryForm.reset(); delete categoryForm.dataset.loaded; enableCategories(false); categoryStatus.textContent = '';
   configured = false;
   el('gotify-url').value = '';
   el('gotify-api').value = '';
@@ -37,6 +140,7 @@ export function createGotify(isAuthenticated) {
   storedPreferences = null;
   for (const source of ['radarr','sonarr','lidarr','upgrades']) el('gotify-pref-'+source).checked = false;
   el('gotify-pref-artwork').checked = true;
+  el('gotify-pref-sentinel').checked = false;
   el('gotify-pref-priority').value = '5';
   el('gotify-pref-delivery').checked = false;
   el('gotify-pref-interval').querySelector?.('[data-gotify-custom]')?.remove();
@@ -100,6 +204,9 @@ export function createGotify(isAuthenticated) {
  }
  async function loadPreferences() {
   if (!isAuthenticated() || el('gotify-pref-save').disabled) return;
+  if (!el('notification-categories-save').disabled || !categoryForm.dataset.loaded) {
+   void loadCategories();
+  }
   const g = generation, revision = ++preferencesRequest;
   try {
    const data = await request('/api/gotify/preferences');
@@ -107,6 +214,7 @@ export function createGotify(isAuthenticated) {
    storedPreferences = data;
    for (const source of ['radarr','sonarr','lidarr']) el('gotify-pref-'+source).checked = Boolean(data.sources?.[source]);
    el('gotify-pref-upgrades').checked = Boolean(data.notifyUpgrades);
+   el('gotify-pref-sentinel').checked = data.sentinelAlerts === true;
    el('gotify-pref-artwork').checked = data.includeArtwork !== false;
    el('gotify-pref-priority').value = String(data.priority ?? 5);
    el('gotify-pref-enabled').checked = Boolean(data.enabled);
@@ -126,7 +234,7 @@ export function createGotify(isAuthenticated) {
    syncGroup();
    el('gotify-pref-summary').value = String(data.summaryItems);
    el('gotify-pref-feedback').textContent = data.deliveryEnabled
-    ? tr('gotify.pref.automatic','Notifications automatiques activées pour les ajouts futurs.')
+    ? tr('gotify.pref.automatic','Notifications automatiques activées pour les sources sélectionnées.')
     : data.enabled ? tr('gotify.pref.active','Surveillance active, envois désactivés.')
     : tr('gotify.pref.disabled','Surveillance désactivée. Aucun envoi automatique.');
   } catch (error) {
@@ -141,7 +249,13 @@ export function createGotify(isAuthenticated) {
   ++preferencesRequest;
   button.disabled = true;
   if (el('gotify-pref-delivery').checked && !deliveryWasEnabled &&
-      !confirm(tr('gotify.pref.confirm','Activer les notifications automatiques Gotify pour les nouveaux médias ?'))) {
+      !confirm(tr('gotify.pref.confirm','Activer les notifications automatiques Gotify pour les sources sélectionnées ?'))) {
+   button.disabled = false;
+   await loadPreferences();
+   return;
+  }
+  if (el('gotify-pref-sentinel').checked && storedPreferences.sentinelAlerts !== true &&
+      !confirm(tr('sentinel.settings.confirm','Activer les alertes Sentinel via Gotify ? Aucune correction automatique ne sera effectuée.'))) {
    button.disabled = false;
    await loadPreferences();
    return;
@@ -153,6 +267,7 @@ export function createGotify(isAuthenticated) {
      ...storedPreferences,
      sources:{...storedPreferences.sources,radarr:el('gotify-pref-radarr').checked,sonarr:el('gotify-pref-sonarr').checked,lidarr:el('gotify-pref-lidarr').checked},
      notifyUpgrades:el('gotify-pref-upgrades').checked,
+     sentinelAlerts:el('gotify-pref-sentinel').checked,
      includeArtwork:el('gotify-pref-artwork').checked,
      priority:Number(el('gotify-pref-priority').value),
      enabled:el('gotify-pref-enabled').checked,

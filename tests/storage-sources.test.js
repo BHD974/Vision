@@ -131,3 +131,60 @@ test('null Tdarr metric entries do not hide valid historical savings',async()=>{
  const {storageSources}=await import('../src/web/js/storage-sources.js');
  assert.equal(storageSources(null,null,[null,{id:'totals.spaceSaved',status:'ok',value:7}]).sources.tdarr.historicalSavings.value,7);
 });
+
+test('saved NAS reads send consent only and never retry with manual credentials',async()=>{
+ const {readDsmCapacity,readUnraidCapacity}=await import('../src/web/js/storage-sources.js');
+ const previous=global.fetch,calls=[];
+ global.fetch=async(path,options)=>{
+  calls.push([path,JSON.parse(options.body)]);
+  return {ok:true,json:async()=>({state:'notConfigured'})};
+ };
+ try{
+  assert.equal((await readDsmCapacity(undefined,true)).state,'notConfigured');
+  assert.equal((await readUnraidCapacity('ignored','ignored',undefined,true)).state,'notConfigured');
+  assert.deepEqual(calls,[
+   ['/api/storage/dsm/configured-capacity',{consent:true}],
+   ['/api/storage/unraid/configured-capacity',{consent:true}]
+  ]);
+ }finally{global.fetch=previous;}
+});
+
+test('NAS settings clear secrets and discard late status after closing',async()=>{
+ const {bindNasSettings}=await import('../src/web/js/integration-settings.js');
+ const oldDocument=global.document,oldFetch=global.fetch;
+ const nodes=new Map(),requests=[];
+ function node(id){
+  if(!nodes.has(id))nodes.set(id,{id,value:'',textContent:'',open:true,checkValidity:()=>true,
+   addEventListener(name,fn){this[name]=fn;}});
+  return nodes.get(id);
+ }
+ global.document={getElementById:node,querySelector:()=>node('edit')};
+ global.fetch=(path,options)=>new Promise(resolve=>requests.push({path,options,resolve}));
+ try{
+  for(const id of ['dsm','unraid','truenas']){
+   nodes.clear();requests.length=0;
+   const field=name=>node('nas-'+id+'-'+name);
+   const clear=bindNasSettings(id,()=>true);
+   node('edit').click();
+   field('title-dialog').close();
+   assert.ok(requests[0].options.signal.aborted);
+   requests[0].resolve({ok:true,json:async()=>({configured:true,url:'https://stale.invalid'})});
+   await new Promise(resolve=>setImmediate(resolve));
+   assert.equal(field('url').value,'');
+   field('url').value='https://example.invalid';
+   field('user').value='fixture';
+   field('secret').value='fixture-secret';
+   const done=field('test').click();
+   assert.equal(field('secret').value,'');
+   assert.equal(requests[1].path,'/api/settings/nas/'+id+'/test');
+   const body=JSON.parse(requests[1].options.body);
+   if(id==='truenas')assert.equal(body.username,'fixture');
+   assert.equal(body[id==='dsm'?'password':'apiKey'],'fixture-secret');
+   requests[1].resolve({ok:true,json:async()=>({state:'measured'})});
+   await done;
+   assert.ok(!field('feedback').textContent.includes('fixture-secret'));
+   clear();
+   assert.equal(field('feedback').textContent,'');
+  }
+ }finally{global.document=oldDocument;global.fetch=oldFetch;}
+});

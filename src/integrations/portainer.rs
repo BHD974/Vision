@@ -11,8 +11,21 @@ use axum::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
+#[path = "portainer_action.rs"]
+mod action;
+pub(crate) use action::Action;
+
 #[path = "portainer_alerts.rs"]
 pub(crate) mod alerts;
+#[path = "portainer_approved_restart.rs"]
+pub(crate) mod approved_restart;
+#[path = "portainer_diagnostics.rs"]
+pub(crate) mod operational;
+#[path = "portainer_restart_policy.rs"]
+mod restart_policy;
+
+#[path = "portainer_health.rs"]
+pub(crate) mod health;
 
 const SETTINGS: SettingsFile = SettingsFile {
     filename: "portainer.enc",
@@ -47,14 +60,31 @@ pub(super) struct Container {
 #[derive(Deserialize)]
 struct Restart {
     confirm: bool,
+    installation: Option<String>,
 }
 
 pub(crate) fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/settings/portainer", get(status).post(save))
         .route("/api/settings/portainer/test", post(test))
+        .route(
+            "/api/settings/portainer/delegation",
+            get(restart_policy::retired).post(restart_policy::retired),
+        )
+        .route(
+            "/api/settings/portainer/restart-policy",
+            get(restart_policy::retired).post(restart_policy::retired),
+        )
         .route("/api/portainer/environments", get(environments))
         .route("/api/portainer/:environment/containers", get(containers))
+        .route(
+            "/api/portainer/:environment/containers/:id/restart-preflight",
+            get(restart_policy::retired),
+        )
+        .route(
+            "/api/portainer/:environment/containers/:id/start",
+            post(action::start),
+        )
         .route(
             "/api/portainer/:environment/containers/:id/restart",
             post(restart),
@@ -118,6 +148,10 @@ impl Client {
     }
 
     async fn containers(&self, environment: u64) -> Result<Vec<Container>, ApiError> {
+        self.listed(environment).await
+    }
+
+    async fn listed<T: DeserializeOwned>(&self, environment: u64) -> Result<Vec<T>, ApiError> {
         if environment == 0 {
             return Err(error(
                 StatusCode::BAD_REQUEST,
@@ -130,17 +164,26 @@ impl Client {
         .await
     }
 
-    async fn restart(&self, environment: u64, id: &str) -> Result<(), ApiError> {
-        self.client
+    async fn send_action(
+        &self,
+        environment: u64,
+        id: &str,
+        action: Action,
+    ) -> Result<(), ApiError> {
+        let verb = action.verb();
+        let response = self
+            .client
             .post(format!(
-                "{}/api/endpoints/{environment}/docker/containers/{id}/restart",
+                "{}/api/endpoints/{environment}/docker/containers/{id}/{verb}",
                 self.base
             ))
             .header("X-API-Key", self.key.clone())
             .send()
             .await
-            .and_then(reqwest::Response::error_for_status)
             .map_err(|_| unavailable())?;
+        if response.status() != StatusCode::NO_CONTENT {
+            return Err(unavailable());
+        }
         Ok(())
     }
 }
@@ -190,6 +233,7 @@ async fn save(
         .await?
         .environments()
         .await?;
+    let _operation = config.gateway.portainer_permit()?;
     SETTINGS.save(&config, &settings).await?;
     Ok(Json(json!({"saved":true})))
 }
@@ -215,7 +259,13 @@ async fn containers(
     State(config): State<Shared>,
     Path(environment): Path<u64>,
 ) -> Result<Json<Value>, ApiError> {
-    inventory(&config, Some(environment)).await.map(Json)
+    let settings = action::settings(&config).await?;
+    let installation =
+        restart_policy::revision(&config, &settings, None).ok_or_else(unavailable)?;
+    let client = Client::connect(&config, &settings).await?;
+    let items = client.containers(environment).await?;
+    let view = json!({"environment":environment,"items":items,"installation":installation});
+    Ok(Json(view))
 }
 
 async fn restart(
@@ -223,24 +273,7 @@ async fn restart(
     Path((environment, id)): Path<(u64, String)>,
     Json(input): Json<Restart>,
 ) -> Result<Json<Value>, ApiError> {
-    if !input.confirm || environment == 0 || !valid_container_id(&id) {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "Confirme le conteneur à redémarrer",
-        ));
-    }
-    let client = require_client(&config).await?;
-    let items = client.containers(environment).await?;
-    if !items.iter().any(|item| item.id == id) {
-        return Err(error(StatusCode::NOT_FOUND, "Conteneur introuvable"));
-    }
-    client.restart(environment, &id).await?;
-    let state = client
-        .containers(environment)
-        .await
-        .ok()
-        .and_then(|items| items.into_iter().find(|item| item.id == id));
-    Ok(Json(json!({"accepted":true,"container":state})))
+    action::execute(&config, environment, &id, input, Action::Restart).await
 }
 
 #[cfg(test)]
@@ -266,8 +299,11 @@ mod tests {
                     assert_eq!(headers["x-api-key"], "test-token");
                     assert_eq!(environment, 3);
                     assert_eq!(target, id);
-                    sent.fetch_add(1, Ordering::SeqCst);
-                    StatusCode::NO_CONTENT
+                    if sent.fetch_add(1, Ordering::SeqCst) == 0 {
+                        StatusCode::NO_CONTENT
+                    } else {
+                        StatusCode::FOUND
+                    }
                 }
             }
         };
@@ -277,7 +313,9 @@ mod tests {
                 get(|| async {
                     Json(
                         json!([{"Id":"a".repeat(64),"Names":["/plex"],"Image":"plex",
-                    "State":"running","Status":"Up 1 minute"}]),
+                    "State":"running","Status":"Up 1 minute",
+                    "Env":["FIXTURE_SECRET=hidden"],"Mounts":[{"Source":"/private/fixture"}],
+                    "Labels":{"fixture":"hidden-label"},"NetworkSettings":{"IPAddress":"192.0.2.1"}}]),
                     )
                 }),
             )
@@ -308,20 +346,50 @@ mod tests {
             assert!(restart(
                 State(config.clone()),
                 Path((3, id)),
-                Json(Restart { confirm })
+                Json(Restart {
+                    confirm,
+                    installation: None
+                })
             )
             .await
             .is_err());
         }
+        let inventory = inventory(&config, Some(3)).await.unwrap();
+        let item = &inventory["items"][0];
+        assert_eq!(item.as_object().unwrap().len(), 5);
+        assert_eq!(item["state"], "running");
+        for secret in [
+            "FIXTURE_SECRET",
+            "/private/fixture",
+            "hidden-label",
+            "192.0.2.1",
+        ] {
+            assert!(!inventory.to_string().contains(secret));
+        }
+        assert_eq!(sent.load(Ordering::SeqCst), 0);
         let result = restart(
-            State(config),
-            Path((3, id)),
-            Json(Restart { confirm: true }),
+            State(config.clone()),
+            Path((3, id.clone())),
+            Json(Restart {
+                confirm: true,
+                installation: None,
+            }),
         )
         .await
         .unwrap();
         assert_eq!(sent.load(Ordering::SeqCst), 1);
         assert_eq!(result.0["container"]["state"], "running");
+        assert!(restart(
+            State(config),
+            Path((3, id)),
+            Json(Restart {
+                confirm: true,
+                installation: None,
+            }),
+        )
+        .await
+        .is_err());
+        assert_eq!(sent.load(Ordering::SeqCst), 2);
         server.abort();
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }

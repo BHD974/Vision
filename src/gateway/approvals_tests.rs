@@ -5,6 +5,9 @@ fn record(id: &str, status: ProposalStatus) -> Proposal {
         id: id.into(),
         origin: "test".into(),
         input: ProposalInput {
+            seasons: None,
+            constraints: None,
+            release: None,
             kind: ProposalKind::FilmAdd,
             title: id.into(),
             justification: "Test".into(),
@@ -17,6 +20,8 @@ fn record(id: &str, status: ProposalStatus) -> Proposal {
         decided_at: None,
         execution_attempted_at: None,
         execution_request_id: None,
+        release_attempt: None,
+        portainer_record: None,
     }
 }
 
@@ -380,3 +385,6 @@ fn assistant_inbox_filters_before_paginating_and_cannot_select_another_origin() 
     );
     assert!(scoped_proposals(&records, "unknown", None, None).is_empty());
 }
+
+#[path = "approval_receipt_tests.rs"]
+mod receipt;

@@ -70,6 +70,80 @@ pub(super) async fn assert_gateway_cannot_dispatch_approved_action(
         .await;
     assert_human_arr_execute_is_not_available_to_gateway_keys(client, base, token, proposal_id)
         .await;
+    let policy_inspect = format!(
+        "{base}/api/portainer/2/containers/{}/restart-preflight",
+        "a".repeat(64)
+    );
+    for request in [
+        client.get(&policy_inspect),
+        client.get(&policy_inspect).bearer_auth(token),
+    ] {
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let preflight = format!("{base}/api/approvals/{proposal_id}/preflight-portainer");
+    for request in [
+        client.get(&preflight),
+        client.get(&preflight).bearer_auth(token),
+    ] {
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let execute = format!("{base}/api/approvals/{proposal_id}/execute-portainer");
+    for request in [
+        client.post(&execute).header(header::ORIGIN, base),
+        client
+            .post(&execute)
+            .header(header::ORIGIN, base)
+            .bearer_auth(token),
+    ] {
+        assert_eq!(
+            request.json(&json!({})).send().await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let review = format!("{base}/api/approvals/{proposal_id}/review-portainer");
+    for request in [
+        client.get(&review),
+        client.get(&review).bearer_auth(token),
+        client
+            .post(&review)
+            .header(header::ORIGIN, base)
+            .json(&json!({})),
+        client
+            .post(&review)
+            .header(header::ORIGIN, base)
+            .bearer_auth(token)
+            .json(&json!({})),
+    ] {
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let path = format!("{base}/api/approvals/{proposal_id}/observe");
+    for request in [
+        client.get(&path),
+        client.get(&path).bearer_auth(token),
+        client
+            .post(&path)
+            .header(header::ORIGIN, base)
+            .json(&json!({})),
+        client
+            .post(&path)
+            .header(header::ORIGIN, base)
+            .bearer_auth(token)
+            .json(&json!({})),
+    ] {
+        assert_eq!(
+            request.send().await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
 }
 
 pub(super) async fn assert_human_seerr_execute_is_not_available_to_gateway_keys(
@@ -190,3 +264,20 @@ async fn assert_human_arr_execute_is_not_available_to_gateway_keys(
     let response = client.post(&path).json(&intent).send().await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+pub(super) async fn assert_single_decision(
+    first: reqwest::Response,
+    second: reqwest::Response,
+) -> Value {
+    let (accepted, rejected) = if first.status() == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert_eq!(rejected.status(), StatusCode::CONFLICT);
+    accepted.json().await.unwrap()
+}
+
+#[path = "gateway_approval_dispatch_tests.rs"]
+mod dispatch_tests;

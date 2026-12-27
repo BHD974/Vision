@@ -9,7 +9,7 @@ fn catalog_has_no_notification_or_execution_tools() {
 }
 
 #[test]
-fn extended_read_tools_have_matching_scopes_and_empty_schemas() {
+fn extended_read_tools_have_matching_scopes_and_bounded_schemas() {
     for scope in [
         "activity",
         "downloads",
@@ -25,7 +25,12 @@ fn extended_read_tools_have_matching_scopes_and_empty_schemas() {
             .iter()
             .any(|(tool, required, _)| *tool == name.as_str() && *required == scope));
         assert_eq!(schema(&name)["additionalProperties"], false);
-        assert_eq!(schema(&name)["properties"], json!({}));
+        let expected = if scope == "requests" {
+            json!({"page":{"type":"integer","minimum":1,"maximum":crate::seerr::MAX_PAGE}})
+        } else {
+            json!({})
+        };
+        assert_eq!(schema(&name)["properties"], expected);
     }
 }
 
@@ -112,16 +117,26 @@ fn action_proposals_require_canonical_identity_in_mcp_schema() {
 }
 
 #[test]
-fn portainer_proposals_expose_container_targets_without_execution() {
-    let target = &schema("vision_propose")["properties"]["target"];
+fn retired_portainer_proposals_are_historical_filters_not_new_actions() {
+    let contract = schema("vision_propose");
+    let target = &contract["properties"]["target"];
     assert_eq!(
-        target["properties"]["mediaType"]["enum"],
-        json!(["movie", "series", "artist", "container"])
+        target["properties"]["mediaType"]["pattern"],
+        "^(movie|series|artist)$"
     );
     assert_eq!(
         target["properties"]["source"]["enum"],
-        json!(["tmdb", "tvdb", "lidarr", "portainer"])
+        json!(["tmdb", "tvdb", "lidarr"])
     );
+    assert!(!contract["properties"]["kind"]["enum"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("portainer_restart")));
+    let history = schema("vision_proposal_list");
+    assert!(history["properties"]["kind"]["enum"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("portainer_restart")));
     assert!(TOOLS.iter().all(|(name, _, _)| *name != "vision_execute"));
 }
 
@@ -145,10 +160,10 @@ fn tdarr_remains_informational_and_never_advertises_action_tools() {
 #[test]
 fn lidarr_artist_proposal_exposes_local_lidarr_identity_without_execution() {
     let target = &schema("vision_propose")["properties"]["target"];
-    assert!(target["properties"]["mediaType"]["enum"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("artist")));
+    assert_eq!(
+        target["properties"]["mediaType"]["pattern"],
+        "^(movie|series|artist)$"
+    );
     assert!(target["properties"]["source"]["enum"]
         .as_array()
         .unwrap()

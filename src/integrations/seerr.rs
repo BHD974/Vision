@@ -1,6 +1,10 @@
+#[path = "seerr/search_read.rs"]
+mod search_read;
+pub(crate) use search_read::search_detailed;
 #[path = "seerr/discovery.rs"]
 mod discovery;
-pub(crate) use discovery::discovery_trending;
+pub(crate) use discovery::personal::recommend;
+pub(crate) use discovery::{discovery_trending, gateway_trends};
 #[path = "seerr/account.rs"]
 mod account;
 #[path = "seerr/recent.rs"]
@@ -10,12 +14,6 @@ pub(crate) use recent::recently_added;
 mod destinations;
 #[path = "seerr/intent.rs"]
 mod intent;
-pub(crate) use account::account;
-pub(crate) use destinations::list_destinations;
-pub(crate) use intent::{
-    create_request, diagnostic_guards, require_confirmation, validate_intent, RequestIntent,
-};
-
 use crate::{
     arr_client::{ArrClient, ReadErrors},
     error,
@@ -24,10 +22,16 @@ use crate::{
     service::Service,
     ApiError,
 };
+pub(crate) use account::{account, read_account};
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
     Json,
+};
+pub(crate) use destinations::{list_destinations, read_destinations};
+pub(crate) use intent::{
+    create_inner, create_request, diagnostic_guards, read_media_options, require_confirmation,
+    validate_intent, DelegatedSelection, RequestIntent,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -91,7 +95,8 @@ pub(crate) async fn save(
 }
 
 const MAX_QUERY_BYTES: usize = 200;
-const MAX_PAGE: u32 = 500;
+/// Upper page bound shared by the UI and the gateway.
+pub(crate) const MAX_PAGE: u32 = 500;
 
 #[derive(Deserialize)]
 pub(crate) struct SearchQuery {
@@ -110,9 +115,9 @@ struct SearchResponse {
 fn project_result(item: &Value) -> Option<Value> {
     let id = item.get("id")?.as_u64().filter(|id| *id > 0)?;
     let kind = item.get("mediaType")?.as_str()?;
-    let (title_key, date_key) = match kind {
-        "movie" => ("title", "releaseDate"),
-        "tv" => ("name", "firstAirDate"),
+    let (title_key, date_key, original) = match kind {
+        "movie" => ("title", "releaseDate", "originalTitle"),
+        "tv" => ("name", "firstAirDate", "originalName"),
         _ => return None,
     };
     let title = item
@@ -134,6 +139,7 @@ fn project_result(item: &Value) -> Option<Value> {
         "id": id,
         "mediaType": kind,
         "title": title,
+        "originalTitle": item.get(original).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty() && s.len() <= 512),
         "date": item.get(date_key).and_then(Value::as_str),
         "overview": item.get("overview").and_then(Value::as_str),
         "posterPath": poster,
@@ -147,32 +153,7 @@ pub(crate) async fn search(
     State(config): State<Shared>,
     Query(params): Query<SearchQuery>,
 ) -> Result<Json<Value>, ApiError> {
-    let query = params.query.trim();
-    let page = params.page.unwrap_or(1);
-    if query.is_empty() || query.len() > MAX_QUERY_BYTES || !(1..=MAX_PAGE).contains(&page) {
-        return Err(error(StatusCode::BAD_REQUEST, "Recherche Seerr invalide"));
-    }
-    let settings = config
-        .seerr
-        .read()
-        .await
-        .clone()
-        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Seerr non configuré"))?;
-    let client = ArrClient::new(&settings, config.network_policy).await?;
-    let page_text = page.to_string();
-    let response: SearchResponse = client
-        .get_json_with_text_query(
-            "/api/v1/search",
-            &[("query", query), ("page", &page_text)],
-            ERRORS,
-        )
-        .await?;
-    let results: Vec<_> = response.results.iter().filter_map(project_result).collect();
-    Ok(Json(json!({
-        "page": response.page,
-        "totalPages": response.total_pages,
-        "results": results
-    })))
+    search_detailed(config, params).await.map_err(|(_, e)| e)
 }
 
 /// Reads details for a single movie or series using a validated TMDb identity.
@@ -230,8 +211,13 @@ pub(crate) struct RequestQuery {
 
 #[derive(Deserialize)]
 struct RequestList {
+    #[serde(rename = "pageInfo")]
+    page_info: Option<Value>,
     results: Vec<Value>,
 }
+
+#[path = "seerr/season_coverage.rs"]
+mod coverage;
 
 fn project_request(item: &Value) -> Option<Value> {
     let id = item.get("id")?.as_u64().filter(|id| *id > 0)?;
@@ -262,6 +248,7 @@ fn project_request(item: &Value) -> Option<Value> {
         "status": item.get("status").and_then(Value::as_u64),
         "is4k": item.get("is4k").and_then(Value::as_bool),
         "createdAt": item.get("createdAt").and_then(Value::as_str),
+        "seasonCoverageKnown":kind == "tv" && coverage::season_coverage(item, &seasons),
         "seasons": seasons
     }))
 }
@@ -271,7 +258,13 @@ const REQUEST_PAGE_SIZE: u64 = 20;
 /// Lists existing Seerr requests without exposing requester account information.
 /// Reuses the sanitized first-page Seerr request reader for Gateway context.
 pub(crate) async fn gateway_page_one(c: Shared) -> Result<Value, ApiError> {
-    let Json(value) = requests(State(c), Query(RequestQuery { page: Some(1) })).await?;
+    gateway_page(c, 1).await
+}
+
+/// Returns one sanitized page without account metadata.
+pub(crate) async fn gateway_page(c: Shared, page: u32) -> Result<Value, ApiError> {
+    let query = RequestQuery { page: Some(page) };
+    let Json(value) = requests(State(c), Query(query)).await?;
     Ok(value)
 }
 
@@ -300,7 +293,14 @@ pub(crate) async fn requests(
             ERRORS,
         )
         .await?;
-    let has_more = response.results.len() as u64 == REQUEST_PAGE_SIZE;
+    let info = response.page_info.as_ref();
+    let total = info.and_then(|v| v["results"].as_u64());
+    let pages = info
+        .and_then(|v| v["pages"].as_u64())
+        .or_else(|| total.map(|n| n.div_ceil(REQUEST_PAGE_SIZE)));
+    let has_more = pages.map_or(response.results.len() as u64 == REQUEST_PAGE_SIZE, |n| {
+        u64::from(page) < n
+    });
     let results: Vec<_> = response
         .results
         .iter()
@@ -308,7 +308,7 @@ pub(crate) async fn requests(
         .collect();
     Ok(Json(json!({
         "page": page,
-        "hasMore": has_more,
+        "hasMore": has_more, "total":total, "totalPages":pages,
         "results": results
     })))
 }

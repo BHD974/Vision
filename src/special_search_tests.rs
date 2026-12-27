@@ -265,7 +265,7 @@ fn prowlarr_collisions_block_arr_counterparts_without_hiding_either_release() {
 }
 
 #[test]
-fn interactive_grab_allows_manually_selected_rejected_releases() {
+fn interactive_grab_blocks_fresh_arr_rejections() {
     let releases = json!([
         {"guid":"a","indexerId":12,"movieId":42,"rejected":false},
         {"guid":"b","indexerId":12,"movieId":42,"rejected":true},
@@ -275,7 +275,7 @@ fn interactive_grab_allows_manually_selected_rejected_releases() {
     ]);
     assert!(matching_allowed_release(&releases, "a", 12).is_some());
     assert!(matching_allowed_release(&releases, "a", 13).is_none());
-    assert!(matching_allowed_release(&releases, "b", 12).is_some());
+    assert!(matching_allowed_release(&releases, "b", 12).is_none());
     assert!(matching_allowed_release(&releases, "d", 12).is_some());
     assert!(matching_allowed_release(&releases, "e", 12).is_some());
     assert!(matching_allowed_release(&releases, "c", 12).is_some_and(|r| r["movieId"] == 43));

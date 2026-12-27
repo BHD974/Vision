@@ -197,3 +197,60 @@ fn invalid_and_duplicate_sonarr_ids_invalidate_scan_completeness() {
     assert_eq!(result.report.by_kind[&FindingKind::InvalidIdentity], 1);
     assert!(result.incomplete);
 }
+
+#[test]
+fn doctor_checks_declared_dimensions_without_claiming_physical_corruption() {
+    let file = json!({"id":7,"hasFile":true,"size":1000,"quality":"Bluray-2160p",
+        "resolution":"1280x720","videoCodec":"HEVC","videoBitDepth":10,
+        "videoBitrate":5000000,"videoDynamicRangeType":"HDR10",
+        "audioCodec":"AC3","audioChannels":6,"audioLanguages":"French / English",
+        "subtitles":"French","relativePath":"private/path","extra":"private-token"});
+    let report = serde_json::to_value(inspect_radarr(std::slice::from_ref(&file))).unwrap();
+    assert_eq!(report["byKind"]["resolution_conflict"], 1);
+    let issue = &report["findings"][0];
+    assert_eq!(issue["severity"], "information");
+    assert_eq!(issue["technical"]["width"], 1280);
+    assert_eq!(issue["technical"]["height"], 720);
+    assert_eq!(issue["technical"]["profileHeight"], 2160);
+    assert_eq!(issue["technical"]["videoCodec"], "h265");
+    assert_eq!(issue["technical"]["bitDepth"], 10);
+    assert_eq!(issue["technical"]["bitrate"], 5000000);
+    assert_eq!(issue["technical"]["dynamicRange"], "HDR10");
+    assert_eq!(issue["technical"]["audioCodec"], "AC3");
+    assert_eq!(issue["technical"]["audioChannels"], 6);
+    assert_eq!(issue["technical"]["audioLanguages"], "French / English");
+    assert_eq!(issue["technical"]["subtitles"], "French");
+    assert_eq!(report["technicalCoverage"]["inspected"], 1);
+    assert_eq!(report["technicalCoverage"]["integrityVerified"], false);
+    assert!(!report.to_string().contains("private"));
+    let mut doctor = SonarrDiagnostics::new();
+    doctor.set_series_total(1);
+    doctor.scanned_series();
+    doctor.inspect(
+        &json!({"id":11,"seriesId":2,"size":1000,"mediaInfo":file,
+            "quality":{"quality":{"name":"Bluray-2160p"}}}),
+        2,
+    );
+    let series = serde_json::to_value(doctor.finish()).unwrap();
+    assert_eq!(series["findings"][0]["technical"], issue["technical"]);
+}
+
+#[test]
+fn doctor_preserves_cropped_frames_and_limits_untrusted_metadata() {
+    let mut movies = Vec::new();
+    for (index, resolution) in ["1920x800", "720x1280", "0x0", "999999x1", "invalid"]
+        .iter()
+        .enumerate()
+    {
+        movies.push(json!({"id":index+1,"hasFile":true,"quality":"WEBRip-1080p",
+            "resolution":resolution,"size":0,"videoCodec":"AV1","videoBitrate":-1,
+            "audioCodec":"private/path","subtitles":{"url":"private"},
+            "audioLanguages":"private://example","videoDynamicRange":"private-token"}));
+    }
+    let report = serde_json::to_value(inspect_radarr(&movies)).unwrap();
+    assert_eq!(report["totalFindings"], 5);
+    assert_eq!(report["technicalCoverage"]["dimensions"], 2);
+    assert_eq!(report["technicalCoverage"]["bitrate"], 0);
+    assert!(report["findings"][2]["technical"]["width"].is_null());
+    assert!(!report.to_string().contains("private"));
+}

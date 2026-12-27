@@ -41,6 +41,10 @@ pub(super) fn test_state(dir: &std::path::Path) -> Shared {
         tdarr_cache: crate::tdarr::cache::StatisticsCache::default(),
         quven_cache: crate::quven::cache::QuvenCache::default(),
         quality_lock: tokio::sync::Mutex::new(()),
+        dsm_capacity_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        unraid_save_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        truenas_save_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        nas_monitor_lock: tokio::sync::Mutex::new(()),
         movie_candidate_cache: tokio::sync::Mutex::new(None),
         series_candidate_cache: tokio::sync::Mutex::new(None),
         special_hotfolder: RwLock::new(SpecialHotfolderSettings::default()),
@@ -97,10 +101,31 @@ mod releases;
 #[path = "router_tests/service_artwork.rs"]
 mod service_artwork;
 
+#[path = "router_tests/memory.rs"]
+mod memory;
+#[path = "router_tests/plex_live_catalogue.rs"]
+mod plex_live_catalogue;
+#[path = "router_tests/plex_watch_status.rs"]
+mod plex_watch_status;
+
 #[path = "router_tests/gateway.rs"]
 mod gateway;
 #[path = "router_tests/theme_studio.rs"]
 mod theme_studio;
 
+#[path = "router_tests/quven_inventory.rs"]
+mod quven_inventory;
 #[path = "router_tests/quven_mcp.rs"]
 mod quven_mcp;
+
+#[path = "router_tests/nas.rs"]
+mod nas;
+
+#[path = "router_tests/recovery.rs"]
+mod recovery;
+
+#[path = "router_tests/recovery_retention.rs"]
+mod recovery_retention;
+
+#[path = "router_tests/recovery_acceptance.rs"]
+mod recovery_acceptance;

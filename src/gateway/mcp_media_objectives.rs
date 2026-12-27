@@ -25,32 +25,52 @@ fn combine(base: Option<Vec<Vec<String>>>, profile: Option<&Value>) -> Option<Ve
 }
 
 pub(super) async fn movie_groups(c: Shared, movie: &Value, id: u64) -> Value {
-    let (global, libraries, movies) = tokio::join!(
-        crate::objectives::get_quality_objectives(State(c.clone())),
-        crate::objectives::get_library_objectives(State(c.clone())),
-        crate::objectives::get_movie_objectives(State(c.clone())),
-    );
-    let base = global.ok().and_then(|Json(value)| {
-        serde_json::from_value::<Vec<Vec<String>>>(value["groups"].clone()).ok()
-    });
-    let inherited = libraries.ok().and_then(|Json(value)| {
-        let profiles = value["libraries"].as_object()?;
-        let root = movie["rootFolderPath"].as_str();
-        if root.is_none() && !profiles.is_empty() {
-            return None;
+    MovieProfiles::load(c).await.evaluate(movie, id)
+}
+
+pub(super) struct MovieProfiles {
+    base: Option<Vec<Vec<String>>>,
+    libraries: Option<Value>,
+    movies: Option<Value>,
+}
+
+impl MovieProfiles {
+    pub(super) async fn load(c: Shared) -> Self {
+        let (global, libraries, movies) = tokio::join!(
+            crate::objectives::get_quality_objectives(State(c.clone())),
+            crate::objectives::get_library_objectives(State(c.clone())),
+            crate::objectives::get_movie_objectives(State(c.clone())),
+        );
+        let base = global.ok().and_then(|Json(value)| {
+            serde_json::from_value::<Vec<Vec<String>>>(value["groups"].clone()).ok()
+        });
+        Self {
+            base,
+            libraries: libraries.ok().map(|Json(value)| value),
+            movies: movies.ok().map(|Json(value)| value),
         }
-        combine(base, root.and_then(|root| profiles.get(root)))
-    });
-    let effective = movies.ok().and_then(|Json(value)| {
-        let profiles = value["movies"].as_object()?;
-        combine(inherited, profiles.get(&id.to_string()))
-    });
-    match effective {
-        Some(groups) => {
-            let assessment = assess(movie, &groups);
-            json!({"availability":"confirmed","groups":groups,"evaluated":true,"assessment":assessment})
+    }
+
+    pub(super) fn evaluate(&self, movie: &Value, id: u64) -> Value {
+        let inherited = self.libraries.as_ref().and_then(|value| {
+            let profiles = value["libraries"].as_object()?;
+            let root = movie["rootFolderPath"].as_str();
+            if root.is_none() && !profiles.is_empty() {
+                return None;
+            }
+            combine(self.base.clone(), root.and_then(|root| profiles.get(root)))
+        });
+        let effective = self.movies.as_ref().and_then(|value| {
+            let profiles = value["movies"].as_object()?;
+            combine(inherited, profiles.get(&id.to_string()))
+        });
+        match effective {
+            Some(groups) => {
+                let assessment = assess(movie, &groups);
+                json!({"availability":"confirmed","groups":groups,"evaluated":true,"assessment":assessment})
+            }
+            None => json!({"availability":"unknown","groups":null,"evaluated":false}),
         }
-        None => json!({"availability":"unknown","groups":null,"evaluated":false}),
     }
 }
 
@@ -58,12 +78,21 @@ pub(super) async fn episode_groups(c: Shared, value: &Value, result: &Value) -> 
     let Ok(settings) = crate::objectives::read_sonarr_objectives(&c).await else {
         return json!({"availability":"unknown","evaluated":false});
     };
-    let episode = &result["episode"];
+    evaluate_episode(&settings, value, &result["episode"], &result["file"])
+}
+
+/// Applies inherited objectives to one episode using a shared settings snapshot.
+pub(super) fn evaluate_episode(
+    settings: &crate::objectives::SonarrObjectives,
+    value: &Value,
+    episode: &Value,
+    metadata: &Value,
+) -> Value {
     let series = episode["seriesId"].as_u64().unwrap_or_default();
     let season = episode["seasonNumber"].as_u64();
     let id = episode["id"].as_u64().unwrap_or_default();
     let root = value["rootFolderPath"].as_str();
-    let mut groups = Some(settings.groups);
+    let mut groups = Some(settings.groups.clone());
     if root.is_none()
         && settings
             .profiles
@@ -88,7 +117,7 @@ pub(super) async fn episode_groups(c: Shared, value: &Value, result: &Value) -> 
     let Some(groups) = groups else {
         return json!({"availability":"unknown","evaluated":false});
     };
-    let mut file = result["file"].clone();
+    let mut file = metadata.clone();
     if let Some(fields) = file.as_object_mut() {
         fields.insert("hasFile".into(), episode["hasFile"].clone());
     }

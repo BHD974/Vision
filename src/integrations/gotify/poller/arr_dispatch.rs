@@ -50,6 +50,10 @@ pub(super) async fn deliver(
     series_ids: &BTreeMap<u64, u64>,
     language: &str,
 ) -> Result<bool, &'static str> {
+    let categories = super::super::super::categories::file(c)
+        .load_or_default()
+        .await
+        .map_err(|_| "Notification categories unavailable")?;
     let mut sent = 0;
     let mut complete = true;
     let batch_size = if preferences.group_notifications {
@@ -92,10 +96,12 @@ pub(super) async fn deliver(
         let (messages, _) = arr_coalesce::coalesce(&selected, entity_ids);
         sent += messages.len();
         let (title, message) = localized_message(&messages, language);
-        let outcome = if post_message(c, &title, &message, preferences.priority)
-            .await
-            .is_ok()
-        {
+        let priority = messages
+            .iter()
+            .map(|item| categories.priority(&item.kind, preferences.priority))
+            .max()
+            .unwrap_or(preferences.priority);
+        let outcome = if post_message(c, &title, &message, priority).await.is_ok() {
             DeliveryOutcome::Confirmed
         } else {
             DeliveryOutcome::Uncertain
@@ -110,10 +116,15 @@ pub(super) async fn deliver(
 }
 
 fn spaced(body: &str) -> String {
+    let separator = if body.contains("![Affiche](https://") {
+        "  \n"
+    } else {
+        "\n"
+    };
     body.lines()
         .filter(|line| !line.trim().is_empty())
         .collect::<Vec<_>>()
-        .join("\n\nㅤ\n\n")
+        .join(separator)
 }
 
 #[cfg(test)]
@@ -140,7 +151,30 @@ pub(super) fn localized_message(items: &[RecentItem], language: &str) -> (String
         return (title(&item.kind, language), spaced(&item.title));
     }
     if let Some(body) = super::arr_batches::combined(items) {
-        return (title(&items[0].kind, language), spaced(&body));
+        let heading = match (language, items[0].kind.as_str()) {
+            ("fr", "anime_episode") => "Vision · Nouveaux épisodes anime".into(),
+            ("fr", "anime_episode_upgrade") => "Vision · Épisodes anime améliorés".into(),
+            ("fr", "episode") => "Vision · Nouveaux épisodes".into(),
+            ("fr", "episode_upgrade") => "Vision · Épisodes améliorés".into(),
+            ("en", "episode") => "Vision · New episodes".into(),
+            ("en", "episode_upgrade") => "Vision · Upgraded episodes".into(),
+            ("en", "anime_episode") => "Vision · New anime episodes".into(),
+            ("en", "anime_episode_upgrade") => "Vision · Upgraded anime episodes".into(),
+            ("es", "episode") => "Vision · Nuevos episodios".into(),
+            ("es", "episode_upgrade") => "Vision · Episodios mejorados".into(),
+            ("es", "anime_episode") => "Vision · Nuevos episodios de anime".into(),
+            ("es", "anime_episode_upgrade") => "Vision · Episodios de anime mejorados".into(),
+            ("it", "episode") => "Vision · Nuovi episodi".into(),
+            ("it", "episode_upgrade") => "Vision · Episodi migliorati".into(),
+            ("it", "anime_episode") => "Vision · Nuovi episodi anime".into(),
+            ("it", "anime_episode_upgrade") => "Vision · Episodi anime migliorati".into(),
+            ("de", "episode") => "Vision · Neue Episoden".into(),
+            ("de", "episode_upgrade") => "Vision · Verbesserte Episoden".into(),
+            ("de", "anime_episode") => "Vision · Neue Anime-Episoden".into(),
+            ("de", "anime_episode_upgrade") => "Vision · Verbesserte Anime-Episoden".into(),
+            _ => title(&items[0].kind, language),
+        };
+        return (heading, spaced(&body));
     }
     let noun = match language {
         "fr" | "en" => "imports",
@@ -167,19 +201,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn grouped_anime_upgrade_titles_are_plural_in_all_languages() {
+        let items: Vec<_> = (1..=2)
+            .map(|id| RecentItem {
+                id: format!("sonarr:{id}"),
+                title: format!("Example\nSeason : 1\nEpisode : {id}"),
+                kind: "anime_episode_upgrade".into(),
+                added_at: id,
+            })
+            .collect();
+        for (language, expected) in [
+            ("fr", "Épisodes anime améliorés"),
+            ("en", "Upgraded anime episodes"),
+            ("es", "Episodios de anime mejorados"),
+            ("it", "Episodi anime migliorati"),
+            ("de", "Verbesserte Anime-Episoden"),
+        ] {
+            let (heading, body) = localized_message(&items, language);
+            assert_eq!(heading, format!("Vision · {expected}"));
+            assert!(body.contains("01-02"));
+        }
+    }
+
+    #[test]
     fn spacing_preserves_artwork_and_episode_ranges() {
         assert_eq!(
             spaced("Titre\n06-10\n\n![Affiche](https://image.tmdb.org/a.jpg)"),
-            "Titre\n\nㅤ\n\n06-10\n\nㅤ\n\n![Affiche](https://image.tmdb.org/a.jpg)"
+            "Titre  \n06-10  \n![Affiche](https://image.tmdb.org/a.jpg)"
         );
     }
 
     #[test]
-    fn paragraph_spacing_matches_requested_template() {
-        assert_eq!(
-            spaced("🍿 Anime\nTitre\nDurée"),
-            "🍿 Anime\n\nㅤ\n\nTitre\n\nㅤ\n\nDurée"
-        );
+    fn grouped_episode_payload_has_one_compact_poster_in_every_language() {
+        let url = "https://artworks.thetvdb.com/banners/v4/series/1/posters/abc.jpg";
+        for language in ["fr", "en", "es", "it", "de"] {
+            let label = crate::i18n::translate(language, "notification.field.episode");
+            let items: Vec<_> = (6..=10)
+                .map(|id| RecentItem {
+                    id: format!("sonarr:{id}"),
+                    title: format!("Series\nSeason : 1\n{label} : {id:02}\n![Affiche]({url})"),
+                    kind: "anime_episode".into(),
+                    added_at: id,
+                })
+                .collect();
+            let (title, body) = localized_message(&items, language);
+            let payload = crate::gotify::message_payload(&title, &body, 7);
+            let value = serde_json::to_value(payload).unwrap();
+            let message = value["message"].as_str().unwrap();
+            assert!(message.contains("06-10"));
+            assert_eq!(message.matches("![Affiche](").count(), 1);
+            assert!(message.contains("abc_t.jpg)"));
+            assert!(message.contains(&format!("[Affiche originale]({url})")));
+            assert!(!message.contains("[!["));
+            assert_eq!(value["priority"], 7);
+            assert_eq!(
+                value["extras"]["client::display"]["contentType"],
+                "text/markdown"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_text_uses_single_line_breaks() {
+        assert_eq!(spaced("🍿 Anime\nTitre\nDurée"), "🍿 Anime\nTitre\nDurée");
     }
 
     #[test]
@@ -202,7 +286,7 @@ mod tests {
         assert_eq!(title, "Vision · 2 imports");
         assert_eq!(
             body,
-            "Nouvel épisode anime : Episode 1\n\nㅤ\n\nÉpisode amélioré : Episode 2"
+            "Nouvel épisode anime : Episode 1\nÉpisode amélioré : Episode 2"
         );
         assert_eq!(message(&items[..1]).0, "Vision · Nouvel épisode anime");
     }

@@ -25,7 +25,45 @@ pub(crate) async fn sonarr_roots(c: &Shared, settings: &RadarrSettings) -> Optio
         })
         .collect()
 }
+/// Returns the full series catalog for the administrator view.
 pub(crate) async fn sonarr_series(State(c): State<Shared>) -> Result<Json<Value>, ApiError> {
+    catalog(c, true).await
+}
+
+/// Reads series search fields without requesting filesystem roots.
+pub(crate) async fn search_catalog(c: Shared) -> Result<Json<Value>, ApiError> {
+    catalog(c, false).await
+}
+
+fn search_fields(row: &Value) -> Value {
+    let aliases = crate::arr_client::alternate_titles(row);
+    json!({
+        "id":row["id"],"tvdbId":row["tvdbId"],"imdbId":row["imdbId"],"tmdbId":row["tmdbId"],
+        "title":row["title"],"originalTitle":row["originalTitle"].as_str(),
+        "alternateTitles":aliases,"sortTitle":row["sortTitle"],"year":row["year"],
+        "genres":row["genres"],"status":row["status"],
+        "monitored":row["monitored"].as_bool(),
+        "qualityProfileId":row["qualityProfileId"].as_u64().filter(|id| *id > 0),
+        "seriesType":row["seriesType"].as_str().filter(|value|
+            matches!(*value, "standard" | "daily" | "anime")),
+        "seasonCount":row["seasons"].as_array().map(Vec::len)
+    })
+}
+
+fn series_poster(row: &Value) -> Option<&str> {
+    row["images"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|image| image["coverType"] == "poster")
+        .filter_map(|image| image["remoteUrl"].as_str())
+        .find(|url| {
+            url.starts_with("https://artworks.thetvdb.com/")
+                || url.starts_with("https://image.tmdb.org/t/p/")
+        })
+}
+
+async fn catalog(c: Shared, include_roots: bool) -> Result<Json<Value>, ApiError> {
     let settings = c
         .sonarr
         .read()
@@ -46,28 +84,32 @@ pub(crate) async fn sonarr_series(State(c): State<Shared>) -> Result<Json<Value>
     let entries = series
         .as_array()
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Format Sonarr inattendu"))?;
+    if !include_roots {
+        let series: Vec<_> = entries.iter().map(search_fields).collect();
+        return Ok(Json(json!({"series":series})));
+    }
     let roots = sonarr_roots(&c, &settings).await;
-    let items:Vec<Value>=entries.iter().map(|r|{
-        let poster=r.get("images").and_then(Value::as_array)
-            .and_then(|imgs|imgs.iter().find(|i|i.get("coverType").and_then(Value::as_str)==Some("poster")))
-            .and_then(|i|i.get("remoteUrl")).and_then(Value::as_str)
-            .filter(|url|url.starts_with("https://artworks.thetvdb.com/")||url.starts_with("https://image.tmdb.org/t/p/"));
-        json!({
-            "id":r.get("id"),"tvdbId":r.get("tvdbId"),"imdbId":r.get("imdbId"),"tmdbId":r.get("tmdbId"),"title":r.get("title"),
-            "originalLanguage":r.get("originalLanguage"),"sortTitle":r.get("sortTitle"),
-            "alternateTitles":r.get("alternateTitles").and_then(Value::as_array).map(|titles|titles.iter().filter_map(|t|t.get("title").and_then(Value::as_str)).filter(|t|!t.trim().is_empty()).take(50).collect::<Vec<_>>()),
-            "year":r.get("year"),"status":r.get("status"),"overview":r.get("overview"),
-            "genres":r.get("genres"),"runtime":r.get("runtime"),"network":r.get("network"),
-            "rootFolderPath":resolve_movie_root(r,roots.as_deref().unwrap_or(&[])),
-            "seasonCount":r.get("seasons").and_then(Value::as_array).map(|a|a.len()),
-            "seasons":r.get("seasons").and_then(Value::as_array).map(|a|a.iter().map(|season|json!({
-                "seasonNumber":season.get("seasonNumber"),
-                "monitored":season.get("monitored"),
-                "statistics":season.get("statistics")
-            })).collect::<Vec<_>>()),
-            "poster":poster
-        })
-    }).collect();
+    let mut items = Vec::with_capacity(entries.len());
+    for r in entries {
+        let poster = series_poster(r);
+        let mut item = search_fields(r);
+        for key in ["originalLanguage", "overview", "runtime", "network"] {
+            item[key] = r[key].clone();
+        }
+        let root = resolve_movie_root(r, roots.as_deref().unwrap_or(&[]));
+        item["rootFolderPath"] = json!(root);
+        item["poster"] = json!(poster);
+        let seasons = r["seasons"].as_array().map(|rows| {
+            rows.iter()
+                .map(|season| {
+                    json!({"seasonNumber":season["seasonNumber"],"monitored":season["monitored"],
+                        "statistics":season["statistics"]})
+                })
+                .collect::<Vec<_>>()
+        });
+        item["seasons"] = json!(seasons);
+        items.push(item);
+    }
     Ok(Json(
         json!({"source":"sonarr","count":items.len(),"series":items,"rootsAvailable":roots.is_some(),"roots":roots,"readOnly":true}),
     ))
@@ -127,6 +169,15 @@ pub(crate) async fn sonarr_episodes(
             "absoluteEpisodeNumber":e.get("absoluteEpisodeNumber"),"sceneSeasonNumber":e.get("sceneSeasonNumber"),
             "sceneEpisodeNumber":e.get("sceneEpisodeNumber"),"sceneAbsoluteEpisodeNumber":e.get("sceneAbsoluteEpisodeNumber")
         })).collect();
+    let season_inventory = series["seasons"].as_array().map(|seasons| {
+        seasons
+            .iter()
+            .map(|row| {
+                json!({"seasonNumber":row["seasonNumber"],
+                    "totalEpisodeCount":row.pointer("/statistics/totalEpisodeCount")})
+            })
+            .collect::<Vec<_>>()
+    });
     // One inventory request per series, not per episode. Shared files retain their ID.
     let files_result = async {
         let value: Value = client
@@ -178,7 +229,9 @@ pub(crate) async fn sonarr_episodes(
         .as_deref()
         .map(crate::radarr_catalog::storage_domain::sonarr_inventory);
     Ok(Json(
-        json!({"storage":storage,"source":"sonarr","seriesId":series_id,"title":series.get("title"),"rootFolderPath":root,"count":episodes.len(),"episodes":episodes,"episodeFilesAvailable":files_result.is_some(),"episodeFiles":files_result,"readOnly":true}),
+        json!({"storage":storage,"source":"sonarr","seriesId":series_id,"title":series.get("title"),"seriesSummary":search_fields(&series),
+            "seasonInventory":season_inventory,"inventoryScoped":episodes.len()==entries.len(),
+            "rootFolderPath":root,"count":episodes.len(),"episodes":episodes,"episodeFilesAvailable":files_result.is_some(),"episodeFiles":files_result,"readOnly":true}),
     ))
 }
 
@@ -307,4 +360,34 @@ pub(crate) async fn sonarr_storage(State(c): State<Shared>) -> Result<Json<Value
         payload: payload.clone(),
     });
     Ok(Json(payload))
+}
+
+#[cfg(test)]
+#[test]
+fn series_search_preserves_alias_forms_without_catalog_paths() {
+    let series = search_fields(&json!({
+        "title":"Example","originalTitle":"Original","rootFolderPath":"private",
+        "alternateTitles":[" First ",{"title":"Second","path":"private"},null,"","bad\nname"],
+        "seasons":[{"statistics":{"private":true}}]
+    }));
+    assert_eq!(series["originalTitle"], "Original");
+    assert_eq!(series["alternateTitles"], json!(["First", "Second"]));
+    assert_eq!(series["seasonCount"], 1);
+    assert!(!series.to_string().contains("private"));
+}
+
+#[cfg(test)]
+#[test]
+fn series_poster_skips_unusable_entries_without_relaxing_the_allowlist() {
+    let valid = "https://artworks.thetvdb.com/banners/example.jpg";
+    let mut row = json!({"images":[
+        {"coverType":"fanart","remoteUrl":"https://image.tmdb.org/t/p/w500/fan.jpg"},
+        {"coverType":"poster","remoteUrl":null},
+        {"coverType":"poster","remoteUrl":"https://example.invalid/private"},
+        {"coverType":"poster","remoteUrl":valid},
+        {"coverType":"poster","remoteUrl":"https://image.tmdb.org/t/p/w500/other.jpg"}
+    ]});
+    assert_eq!(series_poster(&row), Some(valid));
+    row["images"].as_array_mut().unwrap().truncate(3);
+    assert_eq!(series_poster(&row), None);
 }

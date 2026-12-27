@@ -237,6 +237,10 @@ async fn admin_session_revocation_and_expiry() {
         tdarr_cache: crate::tdarr::cache::StatisticsCache::default(),
         quven_cache: crate::quven::cache::QuvenCache::default(),
         quality_lock: tokio::sync::Mutex::new(()),
+        dsm_capacity_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+        unraid_save_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+        truenas_save_slots: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+        nas_monitor_lock: tokio::sync::Mutex::new(()),
         movie_candidate_cache: tokio::sync::Mutex::new(None),
         series_candidate_cache: tokio::sync::Mutex::new(None),
         special_hotfolder: RwLock::new(SpecialHotfolderSettings::default()),
@@ -291,11 +295,16 @@ async fn admin_session_revocation_and_expiry() {
 }
 #[test]
 fn admin_password_hash_and_session_signature() {
-    let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
-        .hash_password(b"example-long-password", &salt)
+        .hash_password(b"example-long-password")
         .unwrap()
         .to_string();
+    assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+    let second = Argon2::default()
+        .hash_password(b"example-long-password")
+        .unwrap()
+        .to_string();
+    assert_ne!(hash, second);
     let parsed = PasswordHash::new(&hash).unwrap();
     assert!(Argon2::default()
         .verify_password(b"example-long-password", &parsed)

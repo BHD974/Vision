@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "gateway_approvals_security.rs"]
 mod security;
+#[path = "gateway_transport.rs"]
+mod transport;
 
 #[tokio::test]
 async fn approvals_and_mcp_enforce_human_decisions_and_scopes() {
@@ -62,6 +64,7 @@ async fn approvals_and_mcp_enforce_human_decisions_and_scopes() {
             .status(),
         StatusCode::OK
     );
+    transport::check(&client, &mcp, token).await;
     let invalid: Value = client
         .post(&mcp)
         .bearer_auth(token)
@@ -88,7 +91,7 @@ async fn approvals_and_mcp_enforce_human_decisions_and_scopes() {
         .await
         .unwrap();
     assert_eq!(initialized["result"]["protocolVersion"], "2025-03-26");
-    let unsupported: Value = client
+    let counterproposal: Value = client
         .post(&mcp)
         .bearer_auth(token)
         .json(
@@ -102,7 +105,10 @@ async fn approvals_and_mcp_enforce_human_decisions_and_scopes() {
         .json()
         .await
         .unwrap();
-    assert_eq!(unsupported["error"]["code"], -32602);
+    assert_eq!(counterproposal["id"], 6);
+    assert_eq!(counterproposal["result"]["protocolVersion"], "2025-11-25");
+    assert!(counterproposal.get("error").is_none());
+    transport::check_diagnostics(admin(client.get(format!("{settings}/activity"))), token).await;
     let invalid_notification: Value = client
         .post(&mcp)
         .bearer_auth(token)
@@ -249,6 +255,7 @@ async fn approvals_and_mcp_enforce_human_decisions_and_scopes() {
         .json()
         .await
         .unwrap();
+    assert!(inbox["snapshotAt"].as_u64().is_some_and(|at| at > 0));
     assert_eq!(inbox["gatewayExecutionSupported"], false);
     assert_eq!(inbox["humanSeerrDispatchSupported"], true);
     assert_eq!(inbox["approvalDoesNotExecute"], true);
@@ -364,14 +371,11 @@ async fn approvals_and_mcp_enforce_human_decisions_and_scopes() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    let result: Value = admin(client.post(&decision))
-        .json(&body)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
+    let (first, second) = tokio::join!(
+        admin(client.post(&decision)).json(&body).send(),
+        admin(client.post(&decision)).json(&body).send()
+    );
+    let result = security::assert_single_decision(first.unwrap(), second.unwrap()).await;
     assert_eq!(result["proposal"]["status"], "approved");
     assert_eq!(result["executionAllowed"], false);
     assert_eq!(result["execution"]["humanDecision"], "approved");

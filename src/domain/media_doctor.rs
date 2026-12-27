@@ -2,6 +2,10 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
+#[path = "media_technical.rs"]
+mod technical;
+use technical::{Coverage, Technical};
+
 const MAX_FINDINGS: usize = 500;
 
 /// Severity describes observed metadata, not physical file integrity.
@@ -21,6 +25,7 @@ pub(crate) enum FindingKind {
     UnknownSize,
     UnknownCodec,
     UnknownResolution,
+    ResolutionConflict,
     InvalidIdentity,
     DuplicateIdentity,
     ForeignSeriesFile,
@@ -34,6 +39,8 @@ pub(crate) struct Finding {
     severity: Severity,
     media_id: Option<u64>,
     title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    technical: Option<Technical>,
 }
 
 /// Bounded report with an explicit count of omitted findings.
@@ -41,6 +48,7 @@ pub(crate) struct Finding {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Report {
     scanned: usize,
+    technical_coverage: Coverage,
     total_findings: usize,
     by_kind: BTreeMap<FindingKind, usize>,
     by_severity: BTreeMap<Severity, usize>,
@@ -51,6 +59,16 @@ pub(crate) struct Report {
 
 impl Report {
     fn add(&mut self, movie: &Value, kind: FindingKind, severity: Severity) {
+        self.record(movie, kind, severity, None);
+    }
+
+    fn record(
+        &mut self,
+        movie: &Value,
+        kind: FindingKind,
+        severity: Severity,
+        evidence: Option<&Technical>,
+    ) {
         self.total_findings += 1;
         *self.by_kind.entry(kind).or_insert(0) += 1;
         *self.by_severity.entry(severity).or_insert(0) += 1;
@@ -63,6 +81,7 @@ impl Report {
         let finding = Finding {
             kind,
             severity,
+            technical: evidence.cloned(),
             media_id: movie.get("id").and_then(Value::as_u64).filter(|id| *id > 0),
             title: movie
                 .get("title")
@@ -107,24 +126,28 @@ pub(crate) fn inspect_radarr(movies: &[Value]) -> Report {
             Some(false) if movie.get("monitored").and_then(Value::as_bool) == Some(true) => {
                 report.add(movie, FindingKind::MonitoredMissing, Severity::Information);
             }
-            Some(true) => inspect_file(movie, &mut report),
+            Some(true) => inspect_file(movie, movie, movie["quality"].as_str(), &mut report),
             _ => {}
         }
     }
     report
 }
 
-fn inspect_file(movie: &Value, report: &mut Report) {
-    match movie.get("size").and_then(Value::as_u64) {
-        Some(0) => report.add(movie, FindingKind::ZeroSize, Severity::Warning),
-        None => report.add(movie, FindingKind::UnknownSize, Severity::Information),
+fn inspect_file(file: &Value, data: &Value, quality: Option<&str>, report: &mut Report) {
+    let details = report.technical_coverage.observe(data, quality);
+    let mut add = |kind, severity| report.record(file, kind, severity, Some(&details));
+    match file.get("size").and_then(Value::as_u64) {
+        Some(0) => add(FindingKind::ZeroSize, Severity::Warning),
+        None => add(FindingKind::UnknownSize, Severity::Information),
         Some(_) => {}
     }
-    if super::codec(movie.get("videoCodec").and_then(Value::as_str)) == super::Codec::Unknown {
-        report.add(movie, FindingKind::UnknownCodec, Severity::Information);
+    if details.video_codec == super::Codec::Unknown {
+        add(FindingKind::UnknownCodec, Severity::Information);
     }
-    if missing_resolution(movie.get("quality").and_then(Value::as_str)) {
-        report.add(movie, FindingKind::UnknownResolution, Severity::Information);
+    if missing_resolution(quality) {
+        add(FindingKind::UnknownResolution, Severity::Information);
+    } else if details.conflict() {
+        add(FindingKind::ResolutionConflict, Severity::Information);
     }
 }
 
@@ -180,29 +203,10 @@ impl SonarrDiagnostics {
                 .add(file, FindingKind::DuplicateIdentity, Severity::Warning);
             return;
         }
-        match file.get("size").and_then(Value::as_u64) {
-            Some(0) => self
-                .report
-                .add(file, FindingKind::ZeroSize, Severity::Warning),
-            None => self
-                .report
-                .add(file, FindingKind::UnknownSize, Severity::Information),
-            Some(_) => {}
-        }
-        let codec = file
-            .pointer("/mediaInfo/videoCodec")
-            .and_then(Value::as_str);
-        if super::codec(codec) == super::Codec::Unknown {
-            self.report
-                .add(file, FindingKind::UnknownCodec, Severity::Information);
-        }
         let quality = file
             .pointer("/quality/quality/name")
             .and_then(Value::as_str);
-        if missing_resolution(quality) {
-            self.report
-                .add(file, FindingKind::UnknownResolution, Severity::Information);
-        }
+        inspect_file(file, &file["mediaInfo"], quality, &mut self.report);
     }
 
     /// Mark a failed series scan as incomplete instead of asserting no anomalies.

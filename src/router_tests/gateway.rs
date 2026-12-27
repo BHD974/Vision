@@ -232,3 +232,6 @@ async fn gateway_context_scope_isolated_from_administrator_and_other_reads() {
 
 #[path = "gateway_approvals.rs"]
 mod approvals;
+
+#[path = "gateway_personal_scopes.rs"]
+mod personal_scopes;

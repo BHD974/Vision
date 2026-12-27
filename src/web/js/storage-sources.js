@@ -1,3 +1,4 @@
+import {apiFetch} from '../api.js';
 import {validQuvenPage} from './quven-retention.js';
 /** Storage metrics from distinct services must never be added together. */
 export function storageSources(radarr,quven,tdarr) {
@@ -106,4 +107,110 @@ export async function scanQuvenStorage(read,active,{pageBudget=MAX_PAGES}={}){
   review.count===0?'empty':'complete';
  return {...review,state,partial:state==='partial',failures,errors,
   libraries:visited.size,pages:pages.length};
+}
+
+const MAX_SNAPSHOT_ROWS=128;
+const MAX_SNAPSHOT_CHARS=1048576;
+function capacity(total,free,unit){
+ if(!Number.isSafeInteger(total)||total<=0||!Number.isSafeInteger(free)||free<0||free>total)return null;
+ return {total,free,unit};
+}
+function flag(value){return typeof value==='boolean'?value:null;}
+function shareCapacity(share){
+ const data=share?.additional?.volume_status;
+ const size=capacity(data?.totalspace,data?.freespace,'B');
+ return size&&{...size,readOnlyVolume:flag(data.readonly)};
+}
+function poolCapacity(pool){
+ const size=capacity(pool?.size,pool?.free,'B');
+ const healthy=flag(pool?.healthy),warning=flag(pool?.warning);
+ if(!size&&healthy===null&&warning===null)return null;
+ return {...(size||{total:null,free:null,unit:'B'}),healthy,warning};
+}
+function arrayCapacity(array){
+ const data=array?.capacity?.kilobytes;
+ const integer=value=>typeof value==='string'&&/^(0|[1-9]\d{0,15})$/.test(value)?Number(value):null;
+ return capacity(integer(data?.total),integer(data?.free),'kB');
+}
+/** Projects an explicitly selected response format in memory without disclosing raw fields. */
+export function nasSnapshot(source,raw){
+ const report={items:[],coverage:'unavailable',live:false,permissionsVerified:false,automaticAction:false};
+ if(typeof raw!=='string'||raw.length>MAX_SNAPSHOT_CHARS)return report;
+ let input;
+ try{input=JSON.parse(raw);}catch{return report;}
+ if(!input||typeof input!=='object'||input.error!=null||input.errors!=null)return report;
+ let rows,project,expected;
+ if(source==='dsm'&&input.success===true){
+  rows=input.data?.shares;expected=input.data?.total;project=shareCapacity;
+ }else if(source==='truenas'&&(input.jsonrpc===undefined||input.jsonrpc==='2.0')){
+  rows=input.result;project=poolCapacity;
+ }else if(source==='unraid'){
+  rows=[input.data?.array];project=arrayCapacity;
+ }
+ if(!Array.isArray(rows)||!rows.length)return report;
+ for(const [index,row] of rows.slice(0,MAX_SNAPSHOT_ROWS).entries()){
+  const data=project(row);
+  if(data)report.items.push({ordinal:index+1,...data});
+ }
+ if(report.items.length){
+  const partial=report.items.length!==rows.length||report.items.some(row=>row.total===null)||
+   (source==='dsm'&&expected!==rows.length);
+  report.coverage=partial?'partial':'providedRows';
+ }
+ return report;
+}
+
+/** Read one consented snapshot, returning only validated observations. */
+export async function readDsmCapacity(signal,stored=false){
+ const response=await apiFetch(stored?'/api/storage/dsm/configured-capacity':'/api/storage/dsm/capacity',{
+  method:'POST',signal,cache:'no-store',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(stored?{consent:true}:{useDownloadStationAccount:true})
+ });
+ if(response.status===409)return {state:'busy'};
+ if(!response.ok)return {state:'unavailable'};
+ const result=await response.json();
+ const state=result?.state;
+ if(['unsupported','denied','notConfigured','changed','unavailable','logoutFailed'].includes(state))return {state};
+ const observedAt=result?.observedAt;
+ if(state!=='measured'||!Number.isSafeInteger(observedAt)||observedAt<=0||!Number.isFinite(new Date(observedAt*1000).getTime()))return {state:'unknown'};
+ const report=nasSnapshot('dsm',JSON.stringify({success:true,data:result.data}));
+ if(!report.items.length)return {state:'unknown'};
+ return {...report,state,observedAt,live:true};
+}
+
+/** Performs an explicit Unraid read and returns only projected measurements. */
+export function readUnraidCapacity(url,apiKey,signal,stored=false){
+ return readArrayCapacity('unraid',url,apiKey,signal,stored);
+}
+
+/** Only the saved connection is eligible for a TrueNAS capacity read. */
+export function readTrueNasCapacity(signal){
+ return readArrayCapacity('truenas',null,null,signal,true);
+}
+
+async function readArrayCapacity(source,url,apiKey,signal,stored){
+ const path=stored?'/api/storage/'+source+'/configured-capacity':'/api/storage/unraid/capacity';
+ const response=await apiFetch(path,{
+  method:'POST',signal,cache:'no-store',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(stored?{consent:true}:{url,apiKey,consent:true})
+ });
+ if(!response.ok)return {state:'unavailable'};
+ const result=await response.json();
+ if(['denied','unsupported','unavailable','notConfigured','changed'].includes(result?.state))return {state:result.state};
+ const observedAt=result?.observedAt;
+ if(result?.state!=='measured'||!Number.isSafeInteger(observedAt)||observedAt<=0||!Number.isFinite(new Date(observedAt*1000).getTime()))return {state:'unknown'};
+ const report=nasSnapshot(source,JSON.stringify(source==='truenas'?{result:result.data}:{data:result.data}));
+ return report.items.length?{...report,state:'measured',observedAt,live:true}:{state:'unknown'};
+}
+
+/** Implementation coverage, never proof of a connected or authorized NAS. */
+export function nasCapabilities(){
+ return [
+  {platform:'Synology DSM',mode:'manualRead',preview:true},
+  {platform:'Unraid',mode:'manualRead',preview:true},
+  {platform:'TrueNAS',mode:'manualRead',preview:true},
+  {platform:'FreeNAS',mode:'unsupported',preview:false},
+  {platform:'ZimaOS',mode:'unsupported',preview:false},
+  {platform:'OMV / Linux',mode:'unsupported',preview:false}
+ ].map(row=>({...row,connected:null,permissionsVerified:false,smart:null,automaticAction:false}));
 }

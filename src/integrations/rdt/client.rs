@@ -1,5 +1,5 @@
 use super::{
-    models::{RawTorrent, TorrentSummary},
+    models::{Coverage, RawTorrent, TorrentSummary, TransferDetail},
     RdtSettings,
 };
 use crate::{error, safe_client_with_policy, security::network::NetworkPolicy, ApiError};
@@ -12,6 +12,7 @@ pub(super) const TORRENTS_PATH: &str = "/Api/Torrents";
 const MAX_RDT_JSON_BYTES: usize = 8 * 1024 * 1024;
 const MAX_RDT_TORRENTS: usize = 20_000;
 const MAX_COOKIE_LENGTH: usize = 8192;
+const MAX_DETAIL_READS: usize = 5;
 
 /// An SSRF-guarded native RDT-Client reader; no write endpoints are exposed.
 pub(super) struct RdtClient {
@@ -113,10 +114,51 @@ impl RdtClient {
             let safe = item
                 .safe_summary()
                 .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Identifiant RDT-Client invalide"))?;
-            if !seen.insert(safe.torrent_id.clone()) {
+            if !seen.insert(safe.torrent_id.to_ascii_lowercase()) {
                 return Err(error(StatusCode::BAD_GATEWAY, "Doublon RDT-Client détecté"));
             }
             items.push(safe);
+        }
+        Ok(items)
+    }
+    pub(super) async fn list_with_details(&self) -> Result<Vec<TorrentSummary>, ApiError> {
+        let mut items = self.list().await?;
+        let mut reads = tokio::task::JoinSet::new();
+        for (index, item) in items.iter_mut().take(MAX_DETAIL_READS).enumerate() {
+            item.local_coverage = Coverage::Unknown;
+            let mut request = self.http.get(format!(
+                "{}{}/Get/{}",
+                self.base, TORRENTS_PATH, item.torrent_id
+            ));
+            if let Some(cookie) = self.cookie.as_ref() {
+                request = request.header(header::COOKIE, cookie.clone());
+            }
+            reads.spawn(async move {
+                let detail = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                    let response = request.send().await.ok()?;
+                    if response.status() != StatusCode::OK {
+                        return None;
+                    }
+                    bounded_json::<TransferDetail>(response).await.ok()
+                })
+                .await
+                .ok()
+                .flatten();
+                (index, detail)
+            });
+        }
+        while let Some(result) = reads.join_next().await {
+            if let Ok((index, Some(detail))) = result {
+                if let Some(item) = items.get_mut(index) {
+                    if detail.torrent_id == item.torrent_id {
+                        item.local_transfer = detail.summarize(&item.torrent_id);
+                        item.local_coverage = match item.local_transfer {
+                            Some(_) => Coverage::Available,
+                            None => Coverage::Partial,
+                        };
+                    }
+                }
+            }
         }
         Ok(items)
     }

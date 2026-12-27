@@ -9,6 +9,15 @@ use axum::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
+#[path = "download_station/capacity.rs"]
+mod capacity;
+/// Independent DSM persistence contract for Recovery.
+#[cfg(target_os = "linux")]
+pub(crate) use capacity::DsmConnection;
+pub(crate) use capacity::{scheduled_capacity, DSM_SETTINGS};
+#[path = "download_station/health.rs"]
+pub(crate) mod health;
+
 const SETTINGS: SettingsFile = SettingsFile {
     filename: "download-station.enc",
     purpose: b"download-station-settings",
@@ -49,9 +58,12 @@ fn endpoint(info: &ApiInfo, preferred: u32) -> Result<(String, String), ApiError
         preferred.min(info.max).to_string(),
     ))
 }
-const PAGE_LIMIT: usize = 500;
+#[path = "download_station/control.rs"]
+mod control;
+#[path = "download_station/pagination.rs"]
+mod pagination;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq)]
 struct Settings {
     url: String,
     username: String,
@@ -84,18 +96,31 @@ struct Login {
 
 #[derive(Deserialize)]
 struct TaskPage {
+    offset: Option<usize>,
     total: usize,
     tasks: Vec<Task>,
 }
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Task {
+    #[serde(skip_serializing)]
+    id: Option<String>,
+    #[serde(skip_deserializing, rename = "taskRef")]
+    reference: Option<String>,
     title: String,
     status: String,
+    #[serde(default)]
+    status_extra: Option<StatusExtra>,
+    #[serde(skip_deserializing, rename = "reviewRequired")]
+    review_required: bool,
     size: Value,
     #[serde(default)]
     additional: Option<Additional>,
 }
+
+#[path = "download_station/failure.rs"]
+mod failure;
+use failure::StatusExtra;
 
 #[derive(Deserialize, Serialize)]
 struct Additional {
@@ -111,9 +136,14 @@ struct Transfer {
 
 pub(crate) fn routes() -> Router<Shared> {
     Router::new()
+        .merge(capacity::settings_routes())
+        .merge(super::nas_monitor::routes())
+        .route("/api/storage/dsm/capacity", post(capacity::read))
         .route("/api/settings/download-station", get(status).post(save))
         .route("/api/settings/download-station/test", post(test))
         .route("/api/downloads/direct", post(add))
+        .route("/api/downloads/station/preview", post(control::preview))
+        .route("/api/downloads/station/confirm", post(control::confirm))
 }
 
 fn invalid(message: &'static str) -> ApiError {
@@ -130,13 +160,21 @@ fn valid_destination(path: &str) -> bool {
             .all(|part| !matches!(part.trim(), "" | "." | ".."))
 }
 
-fn validate(settings: &Settings) -> Result<(), ApiError> {
+fn validate_connection(settings: &Settings) -> Result<(), ApiError> {
     if settings.url.len() > 2048
         || settings.username.trim().is_empty()
         || settings.username.len() > 256
         || settings.password.is_empty()
         || settings.password.len() > 1024
-        || settings.destinations.is_empty()
+    {
+        return Err(invalid("Renseigne la connexion DSM"));
+    }
+    Ok(())
+}
+
+fn validate(settings: &Settings) -> Result<(), ApiError> {
+    validate_connection(settings)?;
+    if settings.destinations.is_empty()
         || settings.destinations.len() > 50
         || !settings
             .destinations
@@ -160,62 +198,9 @@ struct Session {
 
 impl Session {
     async fn connect(config: &Shared, settings: &Settings) -> Result<Self, ApiError> {
-        validate(settings)?;
-        let url = settings.url.trim();
-        // Keep the shared SSRF protection, but report a DSM-specific failure.
-        let client = safe_client_with_policy(url, config.network_policy)
+        Self::open(config, settings, request::Service::Downloads)
             .await
-            .map_err(|_| {
-                error(
-                    StatusCode::BAD_REQUEST,
-                    "Adresse DSM interdite ou inaccessible",
-                )
-            })?;
-        let base = url.trim_end_matches('/').to_owned();
-        let apis: std::collections::HashMap<String, ApiInfo> = request(
-            client.post(format!("{base}{INFO}")),
-            &[
-                ("api", "SYNO.API.Info"),
-                ("version", "1"),
-                ("method", "query"),
-                ("query", "SYNO.API.Auth,SYNO.DownloadStation.Task"),
-            ],
-        )
-        .await?
-        .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Découverte API DSM absente"))?;
-        let lookup = |name: &str, version| {
-            endpoint(
-                apis.get(name)
-                    .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "API DSM absente"))?,
-                version,
-            )
-        };
-        // DSM 7 uses Auth v6 on entry.cgi; v2 may respond with method-not-found (103).
-        // Select the highest supported version up to the officially documented v6.
-        let auth = lookup("SYNO.API.Auth", 6)?;
-        let task_api = lookup("SYNO.DownloadStation.Task", 3)?;
-        let login: Login = request(
-            client.post(format!("{base}{}", auth.0)),
-            &[
-                ("api", "SYNO.API.Auth"),
-                ("version", auth.1.as_str()),
-                ("method", "login"),
-                ("account", &settings.username),
-                ("passwd", &settings.password),
-                ("session", "DownloadStation"),
-                ("format", "sid"),
-            ],
-        )
-        .await?
-        .filter(|login: &Login| !login.sid.is_empty())
-        .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Session DSM absente"))?;
-        Ok(Self {
-            client,
-            base,
-            sid: login.sid,
-            auth,
-            task_api,
-        })
+            .map_err(|failure| failure.error)
     }
 
     async fn task<T: DeserializeOwned>(
@@ -239,34 +224,15 @@ impl Session {
     }
 
     async fn logout(self) {
-        let _: Result<Option<Value>, ApiError> = request(
-            self.client.post(format!("{}{}", self.base, self.auth.0)),
-            &[
-                ("api", "SYNO.API.Auth"),
-                ("version", self.auth.1.as_str()),
-                ("method", "logout"),
-                ("session", "DownloadStation"),
-                ("_sid", &self.sid),
-            ],
-        )
-        .await;
+        let _ = self.end(request::Service::Downloads).await;
     }
 }
 
-async fn read_page(
-    config: &Shared,
-    settings: &Settings,
-    limit: usize,
-) -> Result<TaskPage, ApiError> {
+async fn probe(config: &Shared, settings: &Settings) -> Result<TaskPage, ApiError> {
     let session = Session::connect(config, settings).await?;
-    let result = session
-        .task(
-            "list",
-            &[("limit", &limit.to_string()), ("additional", "transfer")],
-        )
-        .await;
+    let result = pagination::page(&session, 0, 1).await;
     session.logout().await;
-    result?.ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Liste Download Station absente"))
+    result
 }
 
 #[derive(Serialize)]
@@ -291,11 +257,23 @@ pub(crate) async fn snapshot(config: &Shared) -> Snapshot {
             };
         }
     };
-    let (state, items) = match read_page(config, &settings, PAGE_LIMIT).await {
-        Ok(page) if page.total > page.tasks.len() => ("partial", page.tasks),
-        Ok(page) => ("ok", page.tasks),
+    let (state, mut items) = match Session::connect(config, &settings).await {
+        Ok(session) => {
+            let result = pagination::collect(&session).await;
+            session.logout().await;
+            result
+        }
         Err(_) => ("unavailable", Vec::new()),
     };
+    if state == "ok" {
+        let reviews = crate::gateway::task_confirmation::unresolved(config).await;
+        for task in &mut items {
+            task.reference = control::reference(&settings, task);
+            if let (Ok(keys), Some(key)) = (&reviews, &task.reference) {
+                task.review_required = keys.contains(key);
+            }
+        }
+    }
     Snapshot {
         state,
         items,
@@ -316,7 +294,7 @@ async fn test(
     State(config): State<Shared>,
     Json(settings): Json<Settings>,
 ) -> Result<Json<Value>, ApiError> {
-    let page = read_page(&config, &settings, 1).await?;
+    let page = probe(&config, &settings).await?;
     Ok(Json(json!({"ok":true,"count":page.total})))
 }
 
@@ -325,7 +303,7 @@ async fn save(
     Json(mut settings): Json<Settings>,
 ) -> Result<Json<Value>, ApiError> {
     settings.url = settings.url.trim().to_owned();
-    read_page(&config, &settings, 1).await?;
+    probe(&config, &settings).await?;
     SETTINGS.save(&config, &settings).await?;
     Ok(Json(json!({"saved":true})))
 }

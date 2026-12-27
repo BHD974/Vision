@@ -116,11 +116,20 @@ pub(super) async fn tmdb_search(c: Shared, args: web::SearchArgs) -> Value {
     tmdb_projection(&value)
 }
 
+#[path = "mcp_tvdb_titles.rs"]
+mod titles;
+
+#[cfg(test)]
 fn tvdb_projection(value: &Value, kind: &str) -> Value {
+    ranked_tvdb(value, kind, "", None)
+}
+
+fn ranked_tvdb(value: &Value, kind: &str, query: &str, language: Option<&str>) -> Value {
+    let words = media_search::title_words(query);
     let Some(entries) = value.get("data").and_then(Value::as_array) else {
         return json!({"source":"tvdb","availability":"unavailable","matches":[],"readOnly":true});
     };
-    let matches: Vec<Value> = entries
+    let mut matches: Vec<Value> = entries
         .iter()
         .filter_map(|item| {
             let raw_id = item["id"].as_str();
@@ -162,20 +171,24 @@ fn tvdb_projection(value: &Value, kind: &str) -> Value {
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
             });
+            let (translated, aliases, rank) = titles::evidence(item, name, &words, language);
             let route = if kind == "series" { "series" } else { "movies" };
             let source_url = slug.map(|slug| format!("https://thetvdb.com/{route}/{slug}"));
             Some(json!({
                 "id":id,
-                "mediaType":kind,
+                "mediaType":kind,"localizedTitle":translated,"aliases":aliases,
+                "matchRank":rank,"identityVerified":false,
                 "title":limited_text(&Value::String(name.to_owned()), 180),
                 "overview":limited_text(&item["overview"], 350),
                 "year":limited_text(&item["year"], 8),
                 "sourceUrl":source_url
             }))
         })
-        .take(MAX_MATCHES)
         .collect();
-    json!({"source":"tvdb","availability":"confirmed","matches":matches,
+    matches.sort_by_key(|item| item["matchRank"].as_u64());
+    let truncated = matches.len() > MAX_MATCHES;
+    matches.truncate(MAX_MATCHES);
+    json!({"source":"tvdb","truncated":truncated,"availability":"confirmed","matches":matches,
         "catalogCoverage":"searchResultsOnly","readOnly":true,
         "attribution":"Metadata provided by TheTVDB"})
 }
@@ -186,7 +199,7 @@ pub(super) async fn tvdb_search(c: Shared, args: TvdbArgs) -> Value {
     };
     let host = "api4.thetvdb.com";
     let Ok(client) = crate::security::network::safe_catalog_client(host).await else {
-        return tvdb_projection(&Value::Null, "series");
+        return ranked_tvdb(&Value::Null, "series", "", None);
     };
     let mut login = json!({"apikey":credentials.key});
     if let Some(pin) = credentials.pin {
@@ -220,7 +233,7 @@ pub(super) async fn tvdb_search(c: Shared, args: TvdbArgs) -> Value {
         Ok(response) => bounded_json(response).await.unwrap_or(Value::Null),
         Err(_) => Value::Null,
     };
-    tvdb_projection(&value, kind)
+    ranked_tvdb(&value, kind, &args.query, args.language.as_deref())
 }
 
 #[cfg(test)]

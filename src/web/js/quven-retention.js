@@ -107,3 +107,75 @@ export function consolidateCatalogue(rows){
  });
  return [...result,...quven.filter(q=>!used.has(q))];
 }
+
+const editions=new Set(['theatrical','imax','directorsCut','extended']);
+function movieIds(item){
+ const ids=Array.isArray(item.externalIds)?item.externalIds:[];
+ const tmdb=new Set(ids.filter(id=>typeof id==='string'&&id.startsWith('tmdb://')));
+ const imdb=new Set(ids.filter(id=>typeof id==='string'&&id.startsWith('imdb://')));
+ if(tmdb.size!==1||imdb.size>1)return null;
+ const [movie]=tmdb,[other]=imdb;
+ if(!/^tmdb:\/\/[1-9]\d{0,14}$/.test(movie)||other&&!/^imdb:\/\/tt\d{1,15}$/.test(other))return null;
+ return {movie,other};
+}
+function signature(item,edition){
+ if(!edition||!Array.isArray(item.media)||item.media.length!==1)return null;
+ const media=item.media[0];
+ if(!Array.isArray(media?.parts)||media.parts.length!==1)return null;
+ const size=media.parts[0]?.size;
+ if(![size,item.duration].every(n=>Number.isSafeInteger(n)&&n>0))return null;
+ const fields=[media.videoCodec,media.audioCodec,media.resolution,media.container];
+ if(!fields.every(x=>typeof x==='string'&&/^[a-z0-9._+-]{1,24}$/i.test(x)&&!/^unknown$/i.test(x)))return null;
+ return JSON.stringify([edition,size,item.duration,...fields]);
+}
+/** Compares explicit Plex editions within one movie, never by title or library size. */
+export function editionComparisons(items,ambiguous=new Set()){
+ const unique=new Map(),groups=new Map(),reports=new Map();
+ for(const item of items){
+  if(item?.type!=='movie'||item.origin==='quven'||!/^\d{1,18}$/.test(item.id)||ambiguous.has(item.id))continue;
+  const id=String(item.id);
+  unique.set(id,unique.has(id)?null:item);
+ }
+ for(const [id,item] of unique){
+  if(!item)continue;
+  const identity=movieIds(item);
+  const key=identity?.movie??'isolated-'+id;
+  if(!groups.has(key))groups.set(key,{rows:[],known:new Set(),secondary:new Set(),counts:new Map(),unclassified:0});
+  const group=groups.get(key);
+  const edition=editions.has(item.edition)?item.edition:null;
+  if(edition)group.known.add(edition);else group.unclassified++;
+  if(identity?.other)group.secondary.add(identity.other);
+  const fingerprint=signature(item,edition);
+  if(fingerprint)group.counts.set(fingerprint,(group.counts.get(fingerprint)||0)+1);
+  group.rows.push({id,edition,fingerprint,versions:Array.isArray(item.media)?item.media.length:0});
+ }
+ for(const group of groups.values()){
+  if(group.secondary.size>1)continue;
+  const names=[...group.known].sort();
+  for(const {id,edition,fingerprint,versions} of group.rows){
+   if(group.rows.length<2&&versions<2&&!edition)continue;
+   reports.set(id,{edition,versions,editions:names,unclassified:group.unclassified,
+    possibleDuplicate:(group.counts.get(fingerprint)||0)>1,redundancyVerified:false});
+  }
+ }
+ return reports;
+}
+
+/** Describes the evidence without suggesting deletion or savings. */
+export function editionNote(data,locale){
+ const t=(fr,en,es,it,de)=>({fr,en,es,it,de}[locale.split('-')[0]]||en);
+ const names={imax:'IMAX',directorsCut:"Director’s Cut",extended:t('Longue','Extended','Extendida','Estesa','Langfassung'),
+  theatrical:t('Cinéma','Theatrical','Cine','Cinema','Kino')};
+ const unknown=t('Non classée','Unclassified','Sin clasificar','Non classificata','Unbekannt');
+ const versions=t('Versions Plex','Plex versions','Versiones Plex','Versioni Plex','Plex-Versionen');
+ const compared=t('Éditions observées','Observed editions','Ediciones observadas','Edizioni osservate','Erfasste Fassungen');
+ const fields=[names[data.edition]||unknown,versions+' '+data.versions];
+ if(data.editions.length>1)fields.push(compared+' · '+data.editions.map(e=>names[e]).join(', '));
+ if(data.unclassified)fields.push(unknown+' × '+data.unclassified);
+ if(data.possibleDuplicate){
+  fields.push(t('Doublon possible, à vérifier','Possible duplicate, verify','Posible duplicado, verificar','Possibile duplicato, verificare','Mögliches Duplikat, prüfen'));
+  fields.push(t('Même édition, durée, taille, codecs, définition et conteneur','Same edition, duration, size, codecs, resolution and container',
+   'Misma edición, duración, tamaño, códecs, resolución y contenedor','Stessa edizione, durata, dimensione, codec, risoluzione e contenitore','Gleiche Fassung, Dauer, Größe, Codecs, Auflösung und Container'));
+ }
+ return fields.join(' · ');
+}

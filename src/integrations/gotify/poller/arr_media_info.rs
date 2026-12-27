@@ -25,7 +25,7 @@ pub(super) async fn imported_file(
     (file["id"].as_u64() == Some(id)).then_some(file)
 }
 
-fn codec(value: &str) -> Option<&'static str> {
+pub(in super::super) fn codec(value: &str) -> Option<&'static str> {
     match value
         .to_ascii_lowercase()
         .replace(['.', '-', ' '], "")
@@ -34,6 +34,7 @@ fn codec(value: &str) -> Option<&'static str> {
         "av1" => Some("AV1"),
         "h264" | "x264" | "avc" => Some("H264"),
         "h265" | "x265" | "hevc" => Some("H265"),
+        "vc1" | "wvc1" => Some("VC-1"),
         "vp9" => Some("VP9"),
         "mpeg2" | "mpeg2video" => Some("MPEG-2"),
         _ => None,
@@ -54,7 +55,7 @@ fn language(value: &str) -> Option<&'static str> {
     }
 }
 
-pub(super) fn fields(file: &Value, locale: &str) -> String {
+pub(in super::super) fn fields(file: &Value, locale: &str) -> String {
     let info = &file["mediaInfo"];
     let mut out = String::new();
     if let Some(resolution) = info["resolution"].as_str().filter(|v| {

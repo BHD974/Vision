@@ -1,5 +1,5 @@
 use super::{
-    correlation::{Correlation, CorrelationState, RdtIdentity},
+    correlation::{native_id_counts, Correlation, CorrelationState, RdtIdentity},
     history::History,
     QueueSnapshot, Shared,
 };
@@ -64,7 +64,12 @@ fn merge(stored: &mut Vec<Stored>, current: &[RdtIdentity], links: &[Association
     }
 }
 
-fn visible(stored: &[Stored], current: &[RdtIdentity]) -> Vec<Association> {
+fn visible(
+    stored: &[Stored],
+    current: &[RdtIdentity],
+    blocked: &HashSet<&str>,
+) -> Vec<Association> {
+    let native_counts = native_id_counts(current);
     let active: HashSet<(&str, &str)> = current
         .iter()
         .filter_map(|r| r.hash.as_deref().map(|hash| (r.torrent_id.as_str(), hash)))
@@ -78,6 +83,9 @@ fn visible(stored: &[Stored], current: &[RdtIdentity]) -> Vec<Association> {
         .filter(|x| {
             active.contains(&(x.torrent_id.as_str(), x.hash.as_str()))
                 && counts.get(x.hash.as_str()) == Some(&1)
+                && !blocked.contains(x.torrent_id.as_str())
+                && !x.torrent_id.is_empty()
+                && native_counts.get(x.torrent_id.as_str()) == Some(&1)
         })
         .map(|x| Association {
             torrent_id: x.torrent_id.clone(),
@@ -99,6 +107,7 @@ pub(super) async fn remember(
     sonarr: &QueueSnapshot,
     rh: &History,
     sh: &History,
+    blocked: &HashSet<&str>,
 ) -> Vec<Association> {
     let mut links = Vec::new();
     for (correlations, historical) in [(queue_links, false), (history_links, true)] {
@@ -109,6 +118,9 @@ pub(super) async fn remember(
             let Some(id) = &link.torrent_id else {
                 continue;
             };
+            if blocked.contains(id.as_str()) {
+                continue;
+            }
             let Some(hash) = current
                 .iter()
                 .find(|r| &r.torrent_id == id)
@@ -169,7 +181,7 @@ pub(super) async fn remember(
     } else {
         tracing::warn!("Download association store limit reached");
     }
-    visible(&stored, current)
+    visible(&stored, current, blocked)
 }
 
 #[cfg(test)]
@@ -207,7 +219,7 @@ mod tests {
         merge(&mut stored, &current, &links);
         merge(&mut stored, &current, &links);
         assert_eq!(stored.len(), 2);
-        assert_eq!(visible(&stored, &current).len(), 2);
+        assert_eq!(visible(&stored, &current, &HashSet::new()).len(), 2);
         let duplicate_hash = vec![
             current[0].clone(),
             RdtIdentity {
@@ -216,7 +228,7 @@ mod tests {
             },
             current[1].clone(),
         ];
-        let matches = visible(&stored, &duplicate_hash);
+        let matches = visible(&stored, &duplicate_hash, &HashSet::new());
         assert_eq!(matches.len(), 1);
         assert_eq!(matches[0].torrent_id, "two");
     }
@@ -239,20 +251,31 @@ mod tests {
                 media_id: 7,
             }],
         );
-        assert_eq!(visible(&stored, &current).len(), 1);
+        assert_eq!(visible(&stored, &current, &HashSet::new()).len(), 1);
         assert!(visible(
             &stored,
             &[RdtIdentity {
                 torrent_id: "two".into(),
                 hash: Some(hash.clone())
-            }]
+            }],
+            &HashSet::new()
         )
         .is_empty());
+        let blocked = HashSet::from(["one"]);
+        assert!(visible(&stored, &current, &blocked).is_empty());
+        assert_eq!(stored.len(), 1);
+        assert_eq!(visible(&stored, &current, &HashSet::new()).len(), 1);
+        let mut repeated_id = current.clone();
+        repeated_id.push(RdtIdentity {
+            torrent_id: "one".into(),
+            hash: Some("b".repeat(40)),
+        });
+        assert!(visible(&stored, &repeated_id, &HashSet::new()).is_empty());
         let mut duplicate = current;
         duplicate.push(RdtIdentity {
             torrent_id: "two".into(),
             hash: Some(hash),
         });
-        assert!(visible(&stored, &duplicate).is_empty());
+        assert!(visible(&stored, &duplicate, &HashSet::new()).is_empty());
     }
 }

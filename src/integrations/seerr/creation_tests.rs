@@ -15,6 +15,7 @@ fn confirmed(account_id: u64) -> RequestIntent {
         is4k: false,
         server_id: None,
         root_folder: None,
+        seasons: None,
         confirmation: Some(Confirmation {
             account_id,
             accepted: true,

@@ -1,13 +1,16 @@
 import { apiFetch } from '../api.js';
-import {translate as tr} from './i18n.js';
+import {translate as tr,currentLocale} from './i18n.js';
+import {nasSnapshot} from './storage-sources.js';
 
 export function createIntegrationSettings(state, authHeaders, setDashboardService){
+const nas=['dsm','unraid','truenas'].map(id=>bindNasSettings(id,()=>state().adminAuthenticated));
+nas.push(bindNasMonitoring(()=>state().adminAuthenticated));
 let generation=0;
 const revisions=new Map();
 const begin=name=>{const revision=(revisions.get(name)||0)+1;revisions.set(name,revision);return [generation,revision];};
 const current=(name,[g,revision])=>state().adminAuthenticated&&g===generation&&revisions.get(name)===revision;
 function clearIntegrationSettings(){
- generation++;revisions.clear();
+ generation++;revisions.clear();nas.forEach(clear=>clear());
  for(const name of ['radarr','sonarr','prowlarr']){
   for(const suffix of ['url','api'])document.getElementById(name+'-'+suffix).value='';
   for(const suffix of ['test','save'])document.getElementById(name+'-'+suffix).disabled=false;
@@ -159,4 +162,156 @@ document.getElementById('prowlarr-save').addEventListener('click',()=>prowlarrSe
 
 
 return { clearIntegrationSettings, loadRadarrSettingsStatus, loadSonarrSettingsStatus, loadProwlarrSettingsStatus, loadSpecialHotfolderSettings };
+}
+
+/** Bind only the fixed administrator endpoints. No stored secrets are read back. */
+export function bindNasSettings(id,authenticated){
+ if(!['dsm','unraid','truenas'].includes(id))throw new Error('Unsupported NAS');
+ const field=name=>document.getElementById('nas-'+id+'-'+name);
+ const dialog=field('title-dialog');
+ if(!dialog)return ()=>{};
+ const url=field('url'),user=id!=='unraid'?field('user'):null,secret=field('secret');
+ const test=field('test'),save=field('save'),feedback=field('feedback');
+ const controls=[url,secret,test,save,...(user?[user]:[])];
+ const busy=value=>controls.forEach(control=>{control.disabled=value;});
+ let pending=null;
+ function clear(){
+  pending?.abort();pending=null;busy(false);
+  url.value=secret.value=feedback.textContent='';
+  if(user)user.value='';
+ }
+ const failed=()=>tr('nas.failed','Résultat non confirmé. Vérifiez la configuration.');
+ async function request(action){
+  if(pending||!authenticated()||!dialog.open)return;
+  const write=action!=='status';
+  const address=url.value.trim();
+  if(write&&(!address||!secret.value||user&&!user.value.trim()||!url.checkValidity())){
+   feedback.textContent=tr('nas.required','Complétez les champs de connexion.');return;
+  }
+  const ticket=new AbortController();pending=ticket;
+  const current=()=>ticket===pending&&authenticated()&&dialog.open;
+  const options={cache:'no-store',credentials:'same-origin',signal:ticket.signal};
+  if(write){
+   const body=id==='dsm'?{url:address,username:user.value,password:secret.value}:{url:address,apiKey:secret.value};
+   if(id==='truenas')body.username=user.value.trim();
+   Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   secret.value='';
+  }
+  busy(true);feedback.textContent='…';
+  try{
+   const response=await apiFetch('/api/settings/nas/'+id+(action==='test'?'/test':''),options);
+   if(!response.ok)throw Error();
+   const data=await response.json();
+   if(!current())return;
+   if(!write){
+    if(typeof data?.configured!=='boolean')throw Error();
+    url.value=data.configured&&typeof data.url==='string'?data.url:'';
+    feedback.textContent=data.configured?tr('nas.configured','Configuré · connexion non vérifiée'):tr('integrationSettings.unconfigured','Non configuré');
+   }else if(data?.state==='measured'&&(action==='test'||data.saved===true)){
+    feedback.textContent=action==='test'?tr('nas.tested','Capacité lue · test sans enregistrement'):tr('nas.saved','Capacité lue · connexion enregistrée');
+   }else feedback.textContent=failed();
+  }catch{if(current())feedback.textContent=failed();}
+  finally{if(pending===ticket){pending=null;busy(false);}}
+ }
+ document.querySelector('[aria-controls="'+dialog.id+'"]')?.addEventListener('click',()=>{clear();void request('status');});
+ dialog.addEventListener('close',clear);
+ globalThis.addEventListener?.('pagehide',clear);
+ test.addEventListener('click',()=>request('test'));
+ save.addEventListener('click',()=>request('save'));
+ return clear;
+}
+
+/** Projects a local monitoring report without displaying raw provider fields. */
+export function nasMonitoringSummary(source,slot){
+ const label=source==='dsm'?'Synology DSM':source==='truenas'?'TrueNAS':'Unraid';
+ const state=slot?.state;
+ const messages={
+  disabled:tr('nas.monitor.disabled','Désactivé'),
+  connectionChanged:tr('nas.monitor.changed','Connexion modifiée · réactivation requise'),
+  scheduled:tr('nas.monitor.scheduled','Planifié · relevé en attente')
+ };
+ if(state!=='scheduled'||slot.enabled!==true)return label+' · '+(messages[state]??tr('nas.monitor.unavailable','Indisponible'));
+ const report=slot.report;
+ if(!report)return label+' · '+messages.scheduled;
+ const observed=report.observedAt;
+ if(report.state!=='measured'||!Number.isSafeInteger(observed)||observed<=0||!Number.isFinite(new Date(observed*1000).getTime())){
+  const status=report.state==='busy'?tr('nas.monitor.busy','Lecture occupée · prochain passage planifié'):tr('nas.monitor.unavailable','Indisponible');
+  return label+' · '+status;
+ }
+ const snapshot=nasSnapshot(source,JSON.stringify(source==='dsm'?{success:true,data:report.data}:source==='truenas'?{result:report.data}:{data:report.data}));
+ if(!snapshot.items.length)return label+' · '+tr('nas.monitor.unavailable','Indisponible');
+ const sizes=snapshot.items.map(row=>row.free.toLocaleString(currentLocale())+' / '+row.total.toLocaleString(currentLocale())+' '+row.unit);
+ const coverage=snapshot.coverage==='partial'?' · '+tr('nas.monitor.partial','Couverture partielle'):'';
+ return label+' · '+tr('nas.monitor.last','Dernier relevé')+' '+new Date(observed*1000).toLocaleString(currentLocale())+' · '+sizes.join(' ; ')+coverage;
+}
+
+/** Binds explicit monitoring consent and local status to the integration dialog lifecycle. */
+export function bindNasMonitoring(authenticated){
+ const field=name=>document.getElementById('nas-monitor-'+name);
+ const dialog=field('title-dialog');
+ if(!dialog)return ()=>{};
+ const dsm=field('dsm'),unraid=field('unraid'),truenas=field('truenas'),interval=field('interval');
+ const alerts=field('alerts'),threshold=field('threshold');
+ const save=field('save'),refresh=field('refresh'),feedback=field('feedback');
+ const summaries=[field('dsm-status'),field('unraid-status'),field('truenas-status')];
+ const controls=[dsm,unraid,truenas,interval,alerts,threshold,save];
+ let pending=null,loaded=false,previous=null;
+ function reset(){
+  dsm.checked=unraid.checked=truenas.checked=alerts.checked=false;interval.value='15';threshold.value='10';previous=null;
+  loaded=false;controls.forEach(control=>control.disabled=true);
+  summaries.forEach(node=>node.textContent='');
+ }
+ function clear(){
+  pending?.abort();pending=null;reset();refresh.disabled=false;feedback.textContent='';
+ }
+ async function request(write){
+  if(pending||!authenticated()||!dialog.open||write&&!loaded)return;
+  const minutes=Number(interval.value);
+  const percent=Number(threshold.value);
+  const input={dsm:dsm.checked,unraid:unraid.checked,truenas:truenas.checked,intervalSeconds:minutes*60,alerts:{enabled:alerts.checked,thresholdPercent:percent}};
+  if(write&&(!Number.isSafeInteger(minutes)||minutes<5||minutes>1440)){
+   feedback.textContent=tr('nas.monitor.invalid','Intervalle de 5 à 1440 minutes requis.');return;
+  }
+  if(write&&(!Number.isSafeInteger(percent)||percent<1||percent>99)){
+   feedback.textContent=tr('nas.monitor.thresholdInvalid','Seuil de 1 à 99 % requis.');return;
+  }
+  if(write&&((input.dsm&&!previous.dsm)||(input.unraid&&!previous.unraid)||
+    (input.truenas&&!previous.truenas))&&!globalThis.confirm(tr('nas.monitor.confirm','Autoriser les lectures NAS automatiques avec les connexions enregistrées ?')))return;
+  if(write&&input.alerts.enabled&&!previous.alerts.enabled&&!globalThis.confirm(tr('nas.monitor.alertConfirm','Autoriser les alertes de capacité via Sentinel et Gotify ?')))return;
+  const ticket=new AbortController();pending=ticket;
+  const current=()=>pending===ticket&&authenticated()&&dialog.open;
+  controls.forEach(control=>control.disabled=true);refresh.disabled=true;feedback.textContent='…';
+  const options={cache:'no-store',credentials:'same-origin',signal:ticket.signal};
+  if(write)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+  try{
+   const response=await apiFetch('/api/settings/nas/monitoring',options);
+   if(!response.ok)throw Error();
+   const data=await response.json();
+   if(!current())return;
+   if(!Number.isSafeInteger(data?.intervalSeconds)||data.intervalSeconds<300||data.intervalSeconds>86400||
+     data.intervalSeconds%60!==0||typeof data.dsm?.enabled!=='boolean'||typeof data.unraid?.enabled!=='boolean'||
+     typeof data.truenas?.enabled!=='boolean'||
+     typeof data.alerts?.enabled!=='boolean'||!Number.isSafeInteger(data.alerts.thresholdPercent)||
+     data.alerts.thresholdPercent<1||data.alerts.thresholdPercent>99)throw Error();
+   loaded=true;dsm.checked=data.dsm.enabled;unraid.checked=data.unraid.enabled;truenas.checked=data.truenas.enabled;
+   alerts.checked=data.alerts.enabled;threshold.value=String(data.alerts.thresholdPercent);
+   previous={dsm:data.dsm.enabled,unraid:data.unraid.enabled,truenas:data.truenas.enabled,alerts:data.alerts};
+   interval.value=String(data.intervalSeconds/60);
+   summaries[0].textContent=nasMonitoringSummary('dsm',data.dsm);
+   summaries[2].textContent=nasMonitoringSummary('truenas',data.truenas);
+   summaries[1].textContent=nasMonitoringSummary('unraid',data.unraid);
+   feedback.textContent=write?tr('nas.monitor.saved','Planification enregistrée.'):tr('nas.monitor.local','État local · aucune lecture NAS déclenchée.');
+  }catch{
+   if(current()){reset();feedback.textContent=tr('nas.monitor.failed','État non confirmé. Actualisez avant de modifier.');}
+  }finally{
+   if(pending===ticket){pending=null;controls.forEach(control=>control.disabled=!loaded);refresh.disabled=false;}
+  }
+ }
+ clear();
+ document.querySelector('[aria-controls="'+dialog.id+'"]')?.addEventListener('click',()=>{clear();void request(false);});
+ dialog.addEventListener('close',clear);
+ globalThis.addEventListener?.('pagehide',clear);
+ refresh.addEventListener('click',()=>request(false));
+ save.addEventListener('click',()=>request(true));
+ return clear;
 }

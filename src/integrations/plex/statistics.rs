@@ -231,7 +231,7 @@ pub(crate) async fn collect(c: Shared) {
             continue;
         };
         use sha2::Digest;
-        let key = format!("{:x}", sha2::Sha256::digest(id.as_bytes()));
+        let key = crate::security::crypto::lower_hex(&sha2::Sha256::digest(id.as_bytes()));
         let path = c
             .plex_file
             .with_file_name(format!("plex-observations-{}.json", key));
@@ -282,7 +282,7 @@ pub(crate) async fn statistics(State(c): State<Shared>) -> Result<Json<Value>, A
         .as_str()
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Serveur Plex non identifié"))?;
     use sha2::Digest;
-    let key = format!("{:x}", sha2::Sha256::digest(id.as_bytes()));
+    let key = crate::security::crypto::lower_hex(&sha2::Sha256::digest(id.as_bytes()));
     let mut stats = load_observations(
         &c.plex_file
             .with_file_name(format!("plex-observations-{}.json", key)),

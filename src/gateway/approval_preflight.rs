@@ -50,6 +50,7 @@ pub(crate) async fn preflight_seerr(
         "gatewayExecutionAllowed":false,
         "executionAttempted":item.execution_attempted_at.is_some(),
         "target":target.filter(|_| ready),
+        "seasons":item.input.seasons,
         "reason": if !origin_active { "origin_inactive" }
             else if duplicate { "prior_dispatch" }
             else if target.is_none() { "not_approved_or_ineligible" }

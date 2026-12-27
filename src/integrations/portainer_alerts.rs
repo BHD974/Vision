@@ -94,19 +94,10 @@ pub(super) async fn save(
     Ok(Json(json!({"saved":true})))
 }
 
-fn problem(container: Option<&Container>) -> Option<&'static str> {
-    match container {
-        None => Some("conteneur introuvable"),
-        Some(container) if container.state != "running" => Some("conteneur à l’arrêt ou en erreur"),
-        Some(container) if container.status.ends_with("(unhealthy)") => {
-            Some("contrôle de santé en échec")
-        }
-        Some(container) if container.status.ends_with("(health: starting)") => {
-            Some("contrôle de santé toujours en démarrage")
-        }
-        _ => None,
-    }
-}
+#[path = "portainer_incidents.rs"]
+mod incidents;
+pub(super) use incidents::{attach, summary};
+use incidents::{notify, problem};
 
 async fn scan(config: &Shared, now: u64) -> Result<(), ApiError> {
     let settings = preferences(config)
@@ -158,6 +149,12 @@ async fn scan(config: &Shared, now: u64) -> Result<(), ApiError> {
         {
             let key = key(watch);
             let Some(problem) = problem(resolve_container(watch, &containers)) else {
+                if incidents.get(&key).is_some_and(|item| item.notified)
+                    && !notify(config, watch, None).await
+                {
+                    tracing::warn!("Portainer recovery notification failed");
+                    continue;
+                }
                 changed |= incidents.remove(&key).is_some();
                 continue;
             };
@@ -173,14 +170,7 @@ async fn scan(config: &Shared, now: u64) -> Result<(), ApiError> {
             {
                 continue;
             }
-            let message = format!(
-                "{} · environnement {} · {}",
-                watch.name, watch.environment, problem
-            );
-            if crate::gotify::post_message(config, "Portainer · conteneur à vérifier", &message, 5)
-                .await
-                .is_ok()
-            {
+            if notify(config, watch, Some(problem)).await {
                 incident.notified = true;
                 changed = true;
             }
@@ -335,8 +325,10 @@ mod tests {
         }
         running.store(true, Ordering::SeqCst);
         scan(&config, 270).await.unwrap();
+        scan(&config, 280).await.unwrap();
+        assert_eq!(deliveries.load(Ordering::SeqCst), 2);
         running.store(false, Ordering::SeqCst);
-        for (now, expected) in [(300, 1), (419, 1), (420, 2)] {
+        for (now, expected) in [(300, 2), (419, 2), (420, 3)] {
             scan(&config, now).await.unwrap();
             assert_eq!(deliveries.load(Ordering::SeqCst), expected);
         }
@@ -348,14 +340,14 @@ mod tests {
         scan(&config, 600).await.unwrap();
         reachable.store(true, Ordering::SeqCst);
         scan(&config, 630).await.unwrap();
-        assert_eq!(deliveries.load(Ordering::SeqCst), 2);
+        assert_eq!(deliveries.load(Ordering::SeqCst), 4);
         scan(&config, 750).await.unwrap();
-        assert_eq!(deliveries.load(Ordering::SeqCst), 3);
+        assert_eq!(deliveries.load(Ordering::SeqCst), 5);
         reachable.store(false, Ordering::SeqCst);
         scan(&config, 780).await.unwrap();
         reachable.store(true, Ordering::SeqCst);
         scan(&config, 810).await.unwrap();
-        assert_eq!(deliveries.load(Ordering::SeqCst), 3);
+        assert_eq!(deliveries.load(Ordering::SeqCst), 5);
         server.abort();
         tokio::fs::remove_dir_all(dir).await.unwrap();
     }

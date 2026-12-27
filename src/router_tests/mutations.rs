@@ -30,6 +30,8 @@ async fn protected_posts_reject_missing_origin_and_anonymous_requests() {
     let client = reqwest::Client::new();
     for path in [
         "/api/plex/retention",
+        "/api/settings/gateway/personal-schedule",
+        "/api/plex/global-index",
         "/api/settings/plex",
         "/api/settings/plex/test",
         "/api/sonarr/objectives",
@@ -254,20 +256,63 @@ async fn plex_retention_save_ignores_orphaned_temp_file() {
     tokio::fs::remove_dir_all(dir).await.unwrap();
 }
 
+// Synthetic Argon2id v19 PHC fixture using the 0.5.3 default cost parameters.
+const LEGACY_PASSWORD_HASH: &str = concat!(
+    "$argon2id$v=19$m=19456,t=2,p=1$dmlzaW9uLWZpeHR1cmUwMQ$",
+    "og9JYZA1axfvmEzMLyUiZpWVDBV84A3hyhs/kjP8TcM"
+);
+
+#[tokio::test]
+async fn legacy_password_hash_authenticates_without_rewriting_account() {
+    let dir = std::env::temp_dir().join(format!("legacy-argon2-login-{}", std::process::id()));
+    tokio::fs::create_dir_all(&dir).await.unwrap();
+    let state = test_state(&dir);
+    state.admin.write().await.as_mut().unwrap().password_hash = LEGACY_PASSWORD_HASH.into();
+    let admin = state.admin.read().await.as_ref().unwrap().clone();
+    persist_admin(&state, &admin).await.unwrap();
+    let before = tokio::fs::read(&state.admin_file).await.unwrap();
+    let (base, task) = test_server(build_router(state.clone())).await;
+    let client = reqwest::Client::new();
+    // Authenticate before the rejection, which activates the per-IP retry delay.
+    for (password, status) in [
+        ("valid-current-password", StatusCode::OK),
+        ("wrong-current-password", StatusCode::UNAUTHORIZED),
+    ] {
+        let response = client
+            .post(format!("{base}/api/account/login"))
+            .header(header::ORIGIN, &base)
+            .json(&json!({"username":"admin","password":password,"remember":false}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        if status == StatusCode::OK {
+            assert!(response.headers().contains_key(header::SET_COOKIE));
+        }
+    }
+    assert_eq!(tokio::fs::read(&state.admin_file).await.unwrap(), before);
+    task.abort();
+    tokio::fs::remove_dir_all(dir).await.unwrap();
+}
+
 #[tokio::test]
 async fn wrong_current_password_is_throttled_even_with_valid_session() {
     let state = test_state(std::path::Path::new("/unused-test-config"));
     let cookie = cookie_header(&state, 1, true, false).unwrap();
     let cookie = cookie.split(';').next().unwrap();
-    let salt = SaltString::generate(&mut OsRng);
-    let password_hash = Argon2::default()
-        .hash_password(b"valid-current-password", &salt)
-        .unwrap()
-        .to_string();
-    state.admin.write().await.as_mut().unwrap().password_hash = password_hash;
-    let (base, task) = test_server(build_router(state)).await;
+    state.admin.write().await.as_mut().unwrap().password_hash = LEGACY_PASSWORD_HASH.into();
+    let (base, task) = test_server(build_router(state.clone())).await;
     let client = reqwest::Client::new();
     for status in [StatusCode::UNAUTHORIZED, StatusCode::TOO_MANY_REQUESTS] {
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            for _ in 0..8 {
+                crate::security::login_attempts::record_failure(
+                    &state,
+                    "127.0.0.1".parse().unwrap(),
+                )
+                .await;
+            }
+        }
         let response = client
             .post(format!("{base}/api/account/password"))
             .header(header::ORIGIN, &base)

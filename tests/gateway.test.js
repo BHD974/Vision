@@ -47,6 +47,30 @@ test('Gateway locks all mutation controls during any mutation',()=>{
  assert.match(js,/enabled\.disabled=value;create\.disabled=value/);
  assert.match(js,/if\(mcp\)mcp\.disabled=value/);
  assert.match(js,/keys\.querySelectorAll\('button'\)/);
- assert.equal((js.match(/setBusy\(true\);readRevision\+\+/g)||[]).length,4);
+ assert.equal((js.match(/setBusy\(true\);readRevision\+\+/g)||[]).length,7);
+ assert.match(js,/method:'PATCH'/);
+ assert.match(js,/\+'\/rotate',\{method:'POST'\}/);
+ assert.match(js,/rotate\.disabled=busy/);
+ assert.match(js,/edit\.disabled=busy/);
+ assert.match(js,/if\(personal\)plex\.disabled=personalSave\.disabled=value\|\|!personalLoaded/);
  assert.match(js,/revoke\.disabled=busy/);
+});
+
+test('Personal history settings require a loaded identity and clear on logout',()=>{
+ const js=read('src/web/js/gateway.js'),html=read('src/dashboard.html');
+ assert.match(html,/id="gateway-personal-form"/);
+ assert.match(js,/personalDirty=false;personalLoaded=false;/);
+ assert.match(js,/personal\?\.reset\(\)/);
+ assert.match(js,/if\(busy\|\|!personalLoaded/);
+ assert.match(js,/\/api\/settings\/gateway\/personal-identity/);
+});
+
+test('Execution grants are opt-in and require explicit confirmation',()=>{
+ const js=read('src/web/js/gateway.js');
+ assert.match(js,/checkbox.checked=scope==='status'\|\|scope==='integrations'/);
+ assert.match(js,/scope.startsWith\('execute_'\)&&!entry.scopes.includes\(scope\)/);
+ assert.match(js,/scopes.some\(scope=>scope.startsWith\('execute_'\)\)&&!confirmDelegation\(\)/);
+ for(const locale of ['fr','en','de','es','it']){
+  assert.ok(JSON.parse(read('src/i18n/'+locale+'.json'))['gateway.delegation.confirm']);
+ }
 });

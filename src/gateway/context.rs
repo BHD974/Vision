@@ -1,21 +1,61 @@
 use super::*;
 use axum::extract::{Path, State};
 use std::time::Duration;
-
+#[path = "activity_projection.rs"]
+mod activity_projection;
 const READ_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Describes the running release and explicitly confirms that writes are unavailable.
 pub(crate) async fn status() -> Json<Value> {
+    let sha = option_env!("VISION_BUILD_SHA")
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
     Json(
-        json!({"apiVersion":API_VERSION,"version":env!("CARGO_PKG_VERSION"),"service":"arrmanager","readOnly":true}),
+        json!({"apiVersion":API_VERSION,"version":env!("CARGO_PKG_VERSION"),
+        "service":"arrmanager","readOnly":true,"buildSha":sha}),
     )
 }
 
-/// Discovers bounded read scopes and non-executing action previews.
-pub(crate) async fn capabilities() -> Json<Value> {
-    Json(
-        json!({"apiVersion":API_VERSION,"scopes":SCOPES,"actions":{"preview":true,"execute":false},"assistant":{"builtIn":false,"paidModelRequired":false},"providers":[{"name":"quven-mcp","discoveryPath":"/api/gateway/v1/quven-mcp","requiresScope":"mcp","executionAllowed":false}]}),
-    )
+fn actions(preview: bool) -> Value {
+    json!({"preview":preview,"execute":false})
+}
+
+/// Describes the full permission vocabulary for internal admin diagnostics only.
+pub(crate) fn diagnostic_capabilities() -> Value {
+    json!({"scopes":SCOPES,"actions":actions(SCOPES.contains(&"preview"))})
+}
+
+#[cfg(test)]
+#[test]
+fn diagnostics_describe_supported_permissions_without_enabling_execution() {
+    let report = diagnostic_capabilities();
+    assert_eq!(report["scopes"], json!(SCOPES));
+    assert_eq!(report["actions"]["preview"], true);
+    assert_eq!(report["actions"]["execute"], false);
+    assert_eq!(actions(false)["preview"], false);
+}
+
+/// Reports the authenticated key's grants rather than the server's entire scope vocabulary.
+pub(super) async fn capabilities(
+    State(c): State<Shared>,
+    axum::Extension(scopes): axum::Extension<auth::GrantedScopes>,
+) -> Json<Value> {
+    let granted = |name: &str| scopes.0.iter().any(|scope| scope == name);
+    let tools = granted("mcp") && c.gateway.settings.read().await.mcp_enabled;
+    let providers = if tools {
+        json!([{"name":"quven-mcp","discoveryPath":"/api/gateway/v1/quven-mcp",
+            "requiresScope":"mcp","executionAllowed":false}])
+    } else {
+        json!([])
+    };
+    Json(json!({
+        "apiVersion":API_VERSION,"scopes":scopes.0,"scopeSource":"authenticatedKey",
+        "effectiveTools":mcp::effective_tools(&scopes, tools),
+        "toolAccessRequiresSeparateActionChecks":true,
+        "authorization":instructions::authorization_model(),
+        "toolsEnabled":tools,"actions":actions(granted("preview")),
+        "assistant":{"builtIn":false,"paidModelRequired":false},"providers":providers,
+        "assistantTransport":mcp::transport_capabilities(&scopes, tools)
+    }))
 }
 
 /// Reports only configuration state, never integration URLs, tokens or passwords.
@@ -33,13 +73,14 @@ pub(crate) async fn integrations(State(c): State<Shared>) -> Json<Value> {
         async { c.gotify.read().await.is_some() },
         async { c.deezer.read().await.enabled },
     );
+    let [portainer, station] = inventory::inspect(&c, false).await;
     Json(json!({"services":[
         {"name":"radarr","configured":radarr},{"name":"sonarr","configured":sonarr},
         {"name":"prowlarr","configured":prowlarr},{"name":"plex","configured":plex},
         {"name":"quven","configured":quven},{"name":"tdarr","configured":tdarr},
         {"name":"seerr","configured":seerr},{"name":"lidarr","configured":lidarr},
         {"name":"rdt","configured":rdt},{"name":"gotify","configured":gotify},
-        {"name":"deezer","configured":deezer}
+        {"name":"deezer","configured":deezer},portainer,station
     ],"probesPerformed":false}))
 }
 
@@ -151,9 +192,12 @@ pub(crate) async fn activity(State(c): State<Shared>) -> Json<Value> {
         _ => quven_history_context(&Value::Null),
     };
     match arr {
-        Ok(Ok(Json(value))) => Json(
-            json!({"availability":"confirmed","sources":value.get("sources"),"quvenHistory":coverage}),
-        ),
+        Ok(Ok(Json(value))) => {
+            let sources = activity_projection::sources(&value);
+            Json(
+                json!({"availability":activity_projection::availability(&sources),"sources":sources,"quvenHistory":coverage}),
+            )
+        }
         _ => Json(json!({"availability":"unavailable","sources":null,"quvenHistory":coverage})),
     }
 }
@@ -180,14 +224,21 @@ fn queue_projection(value: &Value) -> Value {
     let queues = items
         .iter()
         .map(|item| {
+            let readable = matches!(item["availability"].as_str(), Some("ok" | "partial"));
+            let observed = item["items"].as_array().filter(|_| readable).map(Vec::len);
             json!({
                 "source":item.get("source"),
                 "availability":item.get("availability"),
-                "totalRecords":item.get("totalRecords")
+                "totalRecords":item.get("totalRecords"),
+                "observedRecords":observed
             })
         })
         .collect::<Vec<_>>();
-    let availability = if !items.is_empty() && items.iter().all(|item| item["availability"] == "ok")
+    let any_complete = items.iter().any(|item| item["availability"] == "ok");
+    let availability = if any_complete
+        && items
+            .iter()
+            .all(|item| matches!(item["availability"].as_str(), Some("ok" | "unconfigured")))
     {
         "confirmed"
     } else if items
@@ -201,15 +252,12 @@ fn queue_projection(value: &Value) -> Value {
     json!({"availability":availability,"queues":queues})
 }
 
-/// Returns aggregate queue counts with source-specific availability and no torrent identifiers.
+#[path = "download_clients.rs"]
+mod clients;
+
+/// Keeps ARR queue counts separate from native transfer observations.
 pub(crate) async fn downloads(State(c): State<Shared>) -> Json<Value> {
-    match tokio::time::timeout(READ_TIMEOUT, crate::downloads::queues(State(c))).await {
-        Ok(Json(value)) => {
-            let encoded = serde_json::to_value(value).unwrap_or(Value::Null);
-            Json(queue_projection(&encoded))
-        }
-        _ => Json(json!({"availability":"unavailable","queues":null})),
-    }
+    Json(clients::read(c).await)
 }
 
 /// Uses existing predictive processing but returns only bounded aggregate fields.
@@ -302,6 +350,11 @@ mod tests {
         let projected = queue_projection(&data);
         assert_eq!(projected["availability"], "partial");
         assert_eq!(projected["queues"][0]["totalRecords"], 4);
+        assert_eq!(projected["queues"][0]["observedRecords"], 1);
+        assert!(projected["queues"][1]["observedRecords"].is_null());
+        let optional = json!([data[0], {"availability":"unconfigured","items":[]}]);
+        assert_eq!(queue_projection(&optional)["availability"], "confirmed");
+        assert!(queue_projection(&optional)["queues"][1]["observedRecords"].is_null());
         assert!(!projected.to_string().contains("secret"));
         assert!(!projected.to_string().contains("private"));
         assert_eq!(

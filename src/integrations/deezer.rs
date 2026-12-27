@@ -238,6 +238,12 @@ pub(crate) async fn search(
     project(&request(c, path, Some(query)).await?, kind)
 }
 
+/// Reads one fixed-host album page without following provider-supplied links.
+pub(crate) async fn artist_albums(c: &Shared, id: u64, offset: u32) -> Result<Value, ApiError> {
+    let path = format!("/artist/{id}/albums?index={offset}&limit=25");
+    request(c, &path, None).await
+}
+
 pub(crate) async fn related(c: &Shared, artist_id: u64) -> Result<Vec<Value>, ApiError> {
     if artist_id == 0 {
         return Err(error(StatusCode::BAD_REQUEST, "Deezer : artiste invalide"));

@@ -11,7 +11,18 @@ pub(super) fn verify_availability(intent: &RequestIntent, media: &Value) -> Resu
     }
     let key = if intent.is4k { "status4k" } else { "status" };
     let status = info.get(key).and_then(Value::as_u64);
-    if status != Some(MEDIA_STATUS_UNKNOWN) {
+    if let Some(selected) = &intent.seasons {
+        if status == Some(4) {
+            require_missing_seasons(info, key, selected)?;
+        } else if status != Some(MEDIA_STATUS_UNKNOWN) {
+            return Err(error(
+                StatusCode::CONFLICT,
+                "Disponibilité Seerr incertaine",
+            ));
+        } else if info["seasons"].as_array().is_some_and(|s| !s.is_empty()) {
+            require_missing_seasons(info, key, selected)?;
+        }
+    } else if status != Some(MEDIA_STATUS_UNKNOWN) {
         return Err(error(
             StatusCode::CONFLICT,
             "Média déjà demandé, disponible ou statut incertain",
@@ -21,13 +32,41 @@ pub(super) fn verify_availability(intent: &RequestIntent, media: &Value) -> Resu
         .get("requests")
         .and_then(Value::as_array)
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Demandes Seerr inconnues"))?;
-    if requests
-        .iter()
-        .any(|request| request.get("is4k").and_then(Value::as_bool) != Some(!intent.is4k))
-    {
+    if requests.iter().any(|request| conflicts(intent, request)) {
         return Err(error(StatusCode::CONFLICT, "Demande Seerr déjà existante"));
     }
     Ok(())
+}
+
+fn require_missing_seasons(info: &Value, key: &str, selected: &[u64]) -> Result<(), ApiError> {
+    let unavailable = || error(StatusCode::CONFLICT, "Saisons indisponibles ou incertaines");
+    let rows = info["seasons"].as_array().ok_or_else(unavailable)?;
+    for &number in selected {
+        let mut matches = rows.iter().filter(|row| row["seasonNumber"] == number);
+        let row = matches.next().ok_or_else(unavailable)?;
+        if row[key] != MEDIA_STATUS_UNKNOWN || matches.next().is_some() {
+            return Err(unavailable());
+        }
+    }
+    Ok(())
+}
+
+fn conflicts(intent: &RequestIntent, request: &Value) -> bool {
+    let Some(format) = request["is4k"].as_bool() else {
+        return true;
+    };
+    if format != intent.is4k {
+        return false;
+    }
+    let (Some(selected), Some(rows)) = (&intent.seasons, request["seasons"].as_array()) else {
+        return true;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    rows.is_empty()
+        || rows.iter().any(|row| {
+            let number = row["seasonNumber"].as_u64().unwrap_or_default();
+            number == 0 || !seen.insert(number) || selected.contains(&number)
+        })
 }
 
 /// Missing mediaInfo requires independent, complete media and request scans.

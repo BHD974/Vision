@@ -34,6 +34,20 @@ pub(super) fn parse(value: Value) -> Option<Args> {
     }
 }
 
+#[path = "arr_queue.rs"]
+mod queue;
+#[path = "arr_selection.rs"]
+mod selection;
+use selection::{advertised_codecs, rejection_categories};
+pub(in crate::gateway) use selection::{
+    fingerprint, override_reasons, reference as candidate_reference,
+};
+pub(super) use selection::{parse_selection, target_schema};
+
+pub(super) async fn read_queue(c: Shared, args: Args) -> Value {
+    queue::read(c, args).await
+}
+
 fn language_projection(value: &Value) -> Vec<Value> {
     value
         .as_array()
@@ -75,11 +89,18 @@ fn release_projection(release: &Value) -> Option<Value> {
     Some(json!({
         "title":title,
         "qualityName":quality,
+        "advertisedVideoCodecs":advertised_codecs(title),
+        "videoCodecVerified":false,
+        "indexerName":release["indexer"].as_str().filter(|s| !s.is_empty() && s.len() <= 100
+            && s.chars().all(|c| c.is_alphanumeric() || " ._-()".contains(c))),
         "sizeBytes":release["size"].as_u64(),
         "seeders":release["seeders"].as_u64(),
         "arrRejected":rejected,
+        "rejectionClass":selection::rejection_class(release),
+        "minimumScore":selection::minimum_score(release),
         "arrEvaluation":evaluation,
         "arrRejectionCount":rejection_count,
+        "arrRejectionHints":rejection_categories(release),
         "arrRejectionMetadataConflict":conflicting,
         "arrCustomFormatScore":release["customFormatScore"].as_i64(),
         "arrReportedLanguages":languages,
@@ -92,17 +113,44 @@ fn release_projection(release: &Value) -> Option<Value> {
 }
 
 fn project(source: &str, value: &Value) -> Value {
+    scoped_project(source, value, "", None)
+}
+
+fn scoped_project(source: &str, value: &Value, scope: &str, choice: Option<&str>) -> Value {
     let Some(rows) = value["releases"].as_array() else {
         return json!({"source":source,"availability":"unavailable","releases":[],
             "readOnly":true,"grabAvailable":false});
     };
-    let releases: Vec<Value> = rows
-        .iter()
-        .filter_map(release_projection)
-        .take(50)
-        .collect();
+    const LIMIT: usize = 50;
+    let mut releases = Vec::new();
+    let mut eligible = 0;
+    for row in rows {
+        let Some(mut release) = release_projection(row) else {
+            continue;
+        };
+        let reference = selection::reference(scope, row);
+        if choice.is_some() && reference.as_deref() != choice {
+            continue;
+        }
+        let selectable = reference.is_some();
+        let profile = release["rejectionClass"] == "profileScore";
+        release["comparisonEligible"] = json!(selectable);
+        release["grabAvailable"] = json!(selectable && release["arrRejected"] == false);
+        release["overrideEligible"] = json!(selectable && profile);
+        if selectable && profile {
+            release["overrideReasons"] = selection::override_reasons(row);
+        }
+        release["selectionRef"] = json!(reference);
+        eligible += 1;
+        if releases.len() < LIMIT {
+            releases.push(release);
+        }
+    }
+    if choice.is_some() && eligible != 1 {
+        releases.clear();
+    }
     let shown = releases.len();
-    let truncated = rows.len() > 50 || value["truncated"].as_bool() == Some(true);
+    let truncated = eligible > LIMIT || value["truncated"].as_bool() == Some(true);
     let coverage = value
         .get("movieIdCoverage")
         .and_then(Value::as_object)
@@ -115,45 +163,96 @@ fn project(source: &str, value: &Value) -> Value {
     json!({"source":source,"availability":"partial","releases":releases,
         "totalSourceResults":value["total"].as_u64(),
         "sourceTruncated":value["truncated"].as_bool(),
-        "shown":shown,"truncated":truncated,"movieIdCoverage":coverage,
+        "shown":shown,"excludedFromProjection":rows.len()-eligible,
+        "selectionRequested":choice.is_some(),"selectionMatched":choice.map(|_| eligible == 1),
+        "truncated":truncated,"movieIdCoverage":coverage,
         "readOnly":true,"grabAvailable":false,
         "languageEvidence":"ARR classification only; inspect the downloaded file to verify audio",
         "identityEvidence":"ARR scoped interactive search; candidate association not independently revalidated"})
 }
 
-pub(super) async fn read_candidates(c: Shared, args: Args) -> Value {
-    let (source, response) = match args.source {
-        Source::Radarr => {
-            let movie_id = args.movie_id.unwrap_or_default();
-            let response = tokio::time::timeout(
-                std::time::Duration::from_secs(60),
-                crate::radarr_search::radarr_releases(Path(movie_id), State(c)),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .map(|Json(value)| value);
-            ("radarr", response)
-        }
-        Source::Sonarr => {
-            let series_id = args.series_id.unwrap_or_default();
-            let episode_id = args.episode_id.unwrap_or_default();
-            let response = tokio::time::timeout(
-                std::time::Duration::from_secs(60),
-                crate::search::sonarr_episode_releases(Path((series_id, episode_id)), State(c)),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .map(|Json(value)| value);
-            ("sonarr", response)
+const GATEWAY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+async fn identity(c: &Shared, args: &Args, origin: &str) -> Option<String> {
+    let (source, parent, item, settings) = match args.source {
+        Source::Radarr => ("radarr", args.movie_id?, 0, c.settings.read().await.clone()),
+        Source::Sonarr => (
+            "sonarr",
+            args.series_id?,
+            args.episode_id?,
+            c.sonarr.read().await.clone(),
+        ),
+    };
+    let settings = settings?;
+    Some(release_review::scope(
+        origin, source, parent, item, &settings,
+    ))
+}
+
+/// Rechecks the exact selection before recording a human review.
+pub(in crate::gateway) async fn review(
+    c: Shared,
+    origin: GrantedOrigin,
+    input: Value,
+) -> Option<Value> {
+    review_checked(c, origin, input).await.ok()
+}
+
+/// Preserves provider availability separately from a missing exact reference.
+pub(in crate::gateway) async fn review_checked(
+    c: Shared,
+    origin: GrantedOrigin,
+    input: Value,
+) -> Result<Value, ApiError> {
+    use crate::gateway::arr_failure::ArrFailure;
+    let changed = || ArrFailure::SelectionChanged.response();
+    let (args, choice) = parse_selection(input).ok_or_else(changed)?;
+    let choice = choice.ok_or_else(changed)?;
+    let result = read_candidates(c, args, origin, Some(choice)).await;
+    crate::gateway::arr_failure::selected(result)
+}
+
+pub(super) async fn read_candidates(
+    c: Shared,
+    args: Args,
+    origin: GrantedOrigin,
+    choice: Option<String>,
+) -> Value {
+    let source = match args.source {
+        Source::Radarr => "radarr",
+        Source::Sonarr => "sonarr",
+    };
+    let Some(key) = identity(&c, &args, &origin.0).await else {
+        return project(source, &Value::Null);
+    };
+    let state = c.clone();
+    let expected = key.clone();
+    let key = selection::cache_key(key, choice.as_deref());
+    let read = async move {
+        let response = match args.source {
+            Source::Radarr => {
+                let id = args.movie_id.unwrap_or_default();
+                crate::radarr_search::radarr_releases(Path(id), State(state.clone())).await
+            }
+            Source::Sonarr => {
+                let series = args.series_id.unwrap_or_default();
+                let episode = args.episode_id.unwrap_or_default();
+                let path = Path((series, episode));
+                crate::search::sonarr_episode_releases(path, State(state.clone())).await
+            }
+        };
+        let current = identity(&state, &args, &origin.0).await;
+        match response {
+            Ok(Json(value)) if current.as_ref() == Some(&expected) => {
+                scoped_project(source, &value, &expected, choice.as_deref())
+            }
+            _ => project(source, &Value::Null),
         }
     };
-    match response {
-        Some(value) => project(source, &value),
-        None => json!({"source":source,"availability":"unavailable","releases":[],
-            "readOnly":true,"grabAvailable":false}),
-    }
+    c.gateway
+        .candidates
+        .run(key, source, GATEWAY_WAIT, read)
+        .await
 }
 
 #[cfg(test)]
@@ -187,6 +286,12 @@ mod tests {
         assert_eq!(result["releases"][0]["grabAvailable"], false);
         assert!(!result.to_string().contains("private-guid"));
         assert!(!result.to_string().contains("private-url"));
+    }
+
+    #[test]
+    fn codec_hints_are_bounded_and_distinct() {
+        assert_eq!(advertised_codecs("Demo.x265.HEVC-AV1"), ["HEVC", "AV1"]);
+        assert!(advertised_codecs("AV123").is_empty());
     }
 
     #[test]
@@ -228,6 +333,7 @@ mod tests {
         ],"total":3,"truncated":false});
         let result = project("sonarr", &data);
         assert_eq!(result["shown"], 2);
+        assert_eq!(result["excludedFromProjection"], 1);
         assert_eq!(result["truncated"], false);
         assert_eq!(
             result["releases"][0]["arrLanguageClassificationAvailable"],
@@ -238,4 +344,46 @@ mod tests {
             false
         );
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn repeated_episode_reads_share_one_verified_search_per_assistant() {
+    use axum::{routing::get, Router};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let app = Router::new()
+        .route(
+            "/api/v3/episode/8",
+            get(|| async { Json(json!({"id":8,"seriesId":7})) }),
+        )
+        .route(
+            "/api/v3/release",
+            get(move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Json(json!([{"title":"Example","guid":"private"}])) }
+            }),
+        );
+    let (url, task) = crate::router_tests::test_server(app).await;
+    let c = crate::router_tests::test_state(&std::env::temp_dir());
+    *c.sonarr.write().await = Some(crate::models::RadarrSettings {
+        url,
+        api_key: "fixture".into(),
+    });
+    let args = || parse(json!({"source":"sonarr","seriesId":7,"episodeId":8})).unwrap();
+    let read = |key: &str| read_candidates(c.clone(), args(), GrantedOrigin(key.into()), None);
+    let (first, second) = tokio::join!(read("one"), read("one"));
+    assert_eq!(observed.load(Ordering::SeqCst), 1);
+    assert_eq!(first["shown"], 1);
+    assert_eq!(second["shown"], 1);
+    assert_eq!(first["grabAvailable"], false);
+    assert!(!first.to_string().contains("private"));
+    assert_eq!(read("two").await["sharedRead"], false);
+    assert_eq!(observed.load(Ordering::SeqCst), 2);
+    *c.sonarr.write().await = None;
+    assert_eq!(read("one").await["availability"], "unavailable");
+    task.abort();
 }

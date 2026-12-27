@@ -46,10 +46,14 @@ test('palette selection and image handling are safe and reversible',()=>{
  assert.doesNotMatch(js,/(?:innerHTML|outerHTML|insertAdjacentHTML)/);
  assert.match(css,/#account-login label:has\(#admin-remember\)/);
  assert.match(css,/#account-login #admin-remember:checked::after/);
- assert.match(html,/theme-studio\.css\?v=0\.8\.0-alpha\.0/);
+ // The stylesheet revision changes independently of the running package during development.
+ assert.match(html,/<link\b(?=[^>]*\srel="stylesheet")(?=[^>]*\shref="\/theme-studio\.css\?v=1\.7\.2")[^>]*>/);
  assert.match(css,/--theme-artwork-opacity/);
  assert.doesNotMatch(css,/theme-has-character/);
- assert.match(css,/#gateway-enabled:checked/);
+ const gateway=html.match(/<label\b[^>]*>\s*<input\b(?=[^>]*\sid="gateway-enabled"(?:\s|\/?>))(?=[^>]*\stype="checkbox")(?=[^>]*\srole="switch")[^>]*>/);
+ assert.ok(gateway,'Gateway uses the shared native switch');
+ assert.match(css,/input\[role="switch"\]:checked\s*\{\s*background:#14834b\s*\}/);
+ assert.match(css,/input\[role="switch"\]:checked::before\s*\{\s*transform:translateX\(20px\)\s*\}/);
 });
 
 test('theme preview uses exactly one login image layer and defaults to full opacity',()=>{

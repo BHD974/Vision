@@ -2,11 +2,15 @@
 use super::*;
 use crate::arr_client::{ArrClient, ReadErrors};
 
-#[derive(Deserialize)]
+#[path = "mcp_arr_add_options.rs"]
+mod add_options;
+
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Source {
     Radarr,
     Sonarr,
+    Lidarr,
 }
 
 #[derive(Default, Deserialize)]
@@ -16,6 +20,7 @@ enum Kind {
     Both,
     CustomFormats,
     QualityProfiles,
+    AddOptions,
 }
 
 #[derive(Deserialize)]
@@ -28,9 +33,19 @@ pub(super) struct Args {
     offset: usize,
 }
 
+pub(super) fn schema() -> Value {
+    json!({"type":"object","additionalProperties":false,"required":["source"],
+        "properties":{"source":{"type":"string","enum":["sonarr","radarr","lidarr"]},
+            "kind":{"type":"string","enum":["both","customFormats","qualityProfiles","addOptions"]},
+            "offset":{"type":"integer","minimum":0,"maximum":10000}}})
+}
+
 pub(super) fn parse(value: Value) -> Option<Args> {
     let args: Args = serde_json::from_value(value).ok()?;
-    (args.offset <= 10_000).then_some(args)
+    (args.offset <= 10_000
+        && (!matches!(args.source, Source::Lidarr) || matches!(args.kind, Kind::AddOptions))
+        && (!matches!(args.kind, Kind::AddOptions) || args.offset == 0))
+        .then_some(args)
 }
 
 fn short_text(value: &Value, max: usize) -> Option<String> {
@@ -147,11 +162,15 @@ pub(super) async fn read_profiles(c: Shared, args: Args) -> Value {
     let (source, settings) = match args.source {
         Source::Radarr => ("radarr", c.settings.read().await.clone()),
         Source::Sonarr => ("sonarr", c.sonarr.read().await.clone()),
+        Source::Lidarr => ("lidarr", c.lidarr.read().await.clone()),
     };
     let Some(settings) = settings else {
         return json!({"source":source,"availability":"unavailable","configured":false,
             "readOnly":true});
     };
+    if matches!(args.kind, Kind::AddOptions) {
+        return add_options::read(&c, args.source, source, settings).await;
+    }
     let result = tokio::time::timeout(std::time::Duration::from_secs(25), async {
         let client = ArrClient::new(&settings, c.network_policy).await.ok()?;
         let custom = async {
@@ -200,6 +219,9 @@ mod tests {
         assert!(parse(json!({"source":"other"})).is_none());
         assert!(parse(json!({"source":"radarr","offset":10001})).is_none());
         assert!(parse(json!({"source":"radarr","key":"secret"})).is_none());
+        assert!(parse(json!({"source":"lidarr","kind":"addOptions"})).is_some());
+        assert!(parse(json!({"source":"lidarr"})).is_none());
+        assert!(parse(json!({"source":"radarr","kind":"addOptions","offset":1})).is_none());
     }
 
     #[test]

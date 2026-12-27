@@ -99,7 +99,7 @@ pub(super) fn project(mcp: &Value, settings: &Value, capabilities: &Value) -> Va
 pub(crate) async fn run(State(config): State<Shared>) -> Json<Value> {
     let mcp = crate::quven::mcp::status(State(config.clone())).await.0;
     let settings = crate::gateway::admin::status(State(config.clone())).await.0;
-    let capabilities = crate::gateway::context::capabilities().await.0;
+    let capabilities = crate::gateway::context::diagnostic_capabilities();
     let mut report = project(&mcp, &settings, &capabilities);
     let context = crate::gateway::context::integrations(State(config)).await.0;
     if let Some(checks) = report["checks"].as_array_mut() {

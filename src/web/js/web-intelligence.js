@@ -88,8 +88,8 @@ export function mountWebIntelligence(){
     tr('web.saveFailure','Enregistrement refusé : vérifiez les clés et les autorisations.');
   }finally{if(epoch===generation)setBusy(false);}
  });
- const onPage=()=>{if(location.hash==='#options')void refresh();else resetSecrets();};
+ const onPage=()=>{if(location.hash==='#jarvis')void refresh();else resetSecrets();};
  window.addEventListener('hashchange',onPage);
- if(location.hash==='#options')void refresh();
+ if(location.hash==='#jarvis')void refresh();
  return {refresh,clear};
 }

@@ -3,6 +3,10 @@ use super::*;
 
 #[path = "mcp_media_audio.rs"]
 mod audio;
+#[path = "mcp_arr_diagnosis.rs"]
+mod diagnosis;
+#[path = "mcp_inventory.rs"]
+pub(super) mod inventory;
 
 #[path = "mcp_media_objectives.rs"]
 mod objectives;
@@ -23,6 +27,9 @@ fn movie_projection(value: &Value, id: u64) -> Value {
     json!({"availability":"confirmed","movie":{
         "id":movie.get("id"),"title":movie.get("title"),"year":movie.get("year"),
         "hasFile":movie.get("hasFile"),"quality":movie.get("quality"),
+        "monitored":movie["monitored"].as_bool(),"isAvailable":movie["isAvailable"].as_bool(),
+        "qualityProfileId":movie["qualityProfileId"].as_u64(),
+        "minimumAvailability":movie.get("minimumAvailability"),"status":movie.get("status"),
         "videoCodec":movie.get("videoCodec"),"videoDynamicRange":movie.get("videoDynamicRange"),
         "videoDynamicRangeType":movie.get("videoDynamicRangeType"),"size":movie.get("size"),
         "edition":movie.get("edition"),"runtime":movie.get("runtime"),
@@ -32,8 +39,20 @@ fn movie_projection(value: &Value, id: u64) -> Value {
         "audioCodec":movie.get("audioCodec"),"audioChannels":movie.get("audioChannels"),
         "audioLanguages":movie.get("audioLanguages"),"subtitles":movie.get("subtitles"),
         "technicalMetadataSource":"radarr","missingMetadataMeans":"unknown",
-        "audioAssessment":audio::assessment(movie.get("audioLanguages"))
+        "audioAssessment":audio::assessment(movie.get("audioLanguages")),
+        "operationalDiagnosis":diagnosis::movie(movie)
     },"readOnly":true})
+}
+
+pub(super) async fn movie_details_from_catalog(c: Shared, value: &Value, id: u64) -> Value {
+    let mut result = movie_projection(value, id);
+    if let Some(movie) = value["movies"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"].as_u64() == Some(id)))
+    {
+        result["qualityObjectives"] = objectives::movie_groups(c, movie, id).await;
+    }
+    result
 }
 
 pub(super) async fn movie_details(c: Shared, id: u64) -> Value {
@@ -43,16 +62,7 @@ pub(super) async fn movie_details(c: Shared, id: u64) -> Value {
     )
     .await
     {
-        Ok(Ok(Json(value))) => {
-            let mut result = movie_projection(&value, id);
-            if let Some(movie) = value["movies"]
-                .as_array()
-                .and_then(|items| items.iter().find(|item| item["id"].as_u64() == Some(id)))
-            {
-                result["qualityObjectives"] = objectives::movie_groups(c, movie, id).await;
-            }
-            result
-        }
+        Ok(Ok(Json(value))) => movie_details_from_catalog(c, &value, id).await,
         _ => movie_projection(&Value::Null, id),
     }
 }
@@ -81,6 +91,19 @@ pub(super) struct EpisodeArgs {
     pub(super) episode_id: u64,
 }
 
+fn file_projection(file: &Value) -> Value {
+    let info = &file["mediaInfo"];
+    json!({"id":file.get("id"),"size":file.get("size"),"quality":file.get("quality"),
+        "videoCodec":info.get("videoCodec"),"audioCodec":info.get("audioCodec"),
+        "resolution":info.get("resolution"),"videoDynamicRange":info.get("videoDynamicRange"),
+        "videoBitDepth":info.get("videoBitDepth"),"videoBitrate":info.get("videoBitrate"),
+        "audioChannels":info.get("audioChannels"),"audioLanguages":info.get("audioLanguages"),
+        "subtitles":info.get("subtitles"),"technicalMetadataSource":"sonarr",
+        "missingMetadataMeans":"unknown",
+        "audioAssessment":audio::assessment(info.get("audioLanguages")),
+        "videoDynamicRangeType":info.get("videoDynamicRangeType")})
+}
+
 fn episode_projection(value: &Value, args: &EpisodeArgs) -> Value {
     let Some(episodes) = value.get("episodes").and_then(Value::as_array) else {
         return json!({"availability":"unavailable","episode":null});
@@ -91,32 +114,17 @@ fn episode_projection(value: &Value, args: &EpisodeArgs) -> Value {
     }) else {
         return json!({"availability":"notFound","episode":null});
     };
+    let files = series_files(value, args.series_id);
     let file = episode["episodeFileId"]
         .as_u64()
-        .filter(|id| *id > 0)
-        .and_then(|id| {
-            value["episodeFiles"].as_array()?.iter().find(|file| {
-                file["id"].as_u64() == Some(id)
-                    && file["seriesId"].as_u64() == Some(args.series_id)
-            })
-        })
-        .map(|file| {
-            let info = &file["mediaInfo"];
-            json!({"id":file.get("id"),"size":file.get("size"),"quality":file.get("quality"),
-                "videoCodec":info.get("videoCodec"),"audioCodec":info.get("audioCodec"),
-                "resolution":info.get("resolution"),"videoDynamicRange":info.get("videoDynamicRange"),
-                "videoBitDepth":info.get("videoBitDepth"),"videoBitrate":info.get("videoBitrate"),
-                "audioChannels":info.get("audioChannels"),"audioLanguages":info.get("audioLanguages"),
-                "subtitles":info.get("subtitles"),"technicalMetadataSource":"sonarr",
-                "missingMetadataMeans":"unknown",
-                "audioAssessment":audio::assessment(info.get("audioLanguages")),
-                "videoDynamicRangeType":info.get("videoDynamicRangeType")})
-        });
+        .and_then(|id| files.get(&id).copied().flatten())
+        .map(file_projection);
     json!({"availability":"confirmed","seriesTitle":value.get("title"),
         "episode":{"id":episode.get("id"),"seriesId":args.series_id,
             "title":episode.get("title"),"seasonNumber":episode.get("seasonNumber"),
             "episodeNumber":episode.get("episodeNumber"),"hasFile":episode.get("hasFile"),
-            "airDateUtc":episode.get("airDateUtc"),"monitored":episode.get("monitored")},
+            "airDateUtc":episode.get("airDateUtc"),"monitored":episode.get("monitored"),
+            "operationalDiagnosis":diagnosis::episode(episode,&value["seriesSummary"],crate::security::session::now())},
         "episodeFilesAvailable":value.get("episodeFilesAvailable"),"file":file,"readOnly":true})
 }
 
@@ -170,9 +178,27 @@ fn episode_details_use_scoped_shared_file_and_hide_raw_metadata() {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SeriesArgs {
     pub(super) series_id: u64,
-    season: Option<u64>,
+    pub(super) season: Option<u64>,
     #[serde(default)]
-    offset: usize,
+    pub(super) offset: usize,
+}
+
+fn series_files(value: &Value, series_id: u64) -> std::collections::HashMap<u64, Option<&Value>> {
+    let mut files = std::collections::HashMap::new();
+    for file in value["episodeFiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|file| file["seriesId"].as_u64() == Some(series_id))
+    {
+        if let Some(id) = file["id"].as_u64().filter(|id| *id > 0) {
+            files
+                .entry(id)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(file));
+        }
+    }
+    files
 }
 
 fn series_projection(value: &Value, args: &SeriesArgs) -> Value {
@@ -186,36 +212,33 @@ fn series_projection(value: &Value, args: &SeriesArgs) -> Value {
                 .is_none_or(|season| item["seasonNumber"].as_u64() == Some(season))
     });
     let total = matching.clone().count();
-    let mut present = 0;
-    let mut missing = 0;
-    let mut unknown = 0;
-    let mut no_air_date = 0;
-    for item in matching.clone() {
-        if item["hasFile"] == false && item["airDateUtc"].is_null() {
-            no_air_date += 1;
-        }
-        match item["hasFile"].as_bool() {
-            Some(true) => present += 1,
-            Some(false) => missing += 1,
-            None => unknown += 1,
-        }
-    }
+    let series = &value["seriesSummary"];
+    let now = crate::security::session::now();
+    let completeness = diagnosis::series_counts(matching.clone(), series, now);
+    let files = series_files(value, args.series_id);
     let episodes: Vec<Value> = matching
         .skip(args.offset)
         .take(50)
         .map(|item| {
-            json!({"id":item.get("id"),"title":item.get("title"),
+            let file = item["episodeFileId"]
+                .as_u64()
+                .and_then(|id| files.get(&id).copied().flatten())
+                .map(file_projection);
+            json!({"id":item.get("id"),"title":item.get("title"),"file":file,
                 "seasonNumber":item.get("seasonNumber"),"episodeNumber":item.get("episodeNumber"),
                 "hasFile":item.get("hasFile"),"monitored":item.get("monitored"),
-                "airDateUtc":item.get("airDateUtc")})
+                "airDateUtc":item.get("airDateUtc"),
+                "operationalDiagnosis":diagnosis::episode(item,series,now)})
         })
         .collect();
     let next = args.offset.saturating_add(episodes.len());
     json!({"availability":"confirmed","seriesId":args.series_id,"title":value.get("title"),
+        "tvdbId":series["tvdbId"].as_u64(),"seriesType":series.get("seriesType"),
+        "monitored":series["monitored"].as_bool(),"status":series.get("status"),
+        "qualityProfileId":series["qualityProfileId"].as_u64(),
+        "episodeFilesAvailable":value.get("episodeFilesAvailable"),
         "episodes":episodes,"total":total,"offset":args.offset,
-        "completeness":{"present":present,"withoutFile":missing,"unknown":unknown,
-            "withoutFileAndAirDate":no_air_date,
-            "includesUnaired":true,"scope":"allMatchingEpisodes"},
+        "completeness":completeness,
         "nextOffset":(next < total).then_some(next),"readOnly":true})
 }
 
@@ -284,9 +307,16 @@ fn discovery_projection(value: &Value) -> Value {
         .iter()
         .take(20)
         .map(|item| {
-            json!({"artistName":item.get("artistName"),"foreignArtistId":item.get("foreignArtistId"),
-                "matchedTitle":item.get("matchedTitle"),"alreadyAdded":item.get("alreadyAdded"),
-                "identityVerified":item.get("identityVerified"),"source":item.get("source")})
+            let external = item["foreignArtistId"]
+                .as_str()
+                .filter(|id| !id.trim().is_empty() && !id.chars().any(char::is_control));
+            let verified = external.is_some() && item["identityVerified"] == true;
+            json!({"artistName":item.get("artistName"),"foreignArtistId":external,
+                "matchedTitle":item.get("matchedTitle"),"matchType":item.get("matchType"),
+                "deezerArtistId":item["deezerId"].as_u64(),
+                "alreadyAdded":item.get("alreadyAdded"),"alreadyAddedScope":"artist",
+                "albumOwnershipEstablished":false,
+                "identityVerified":verified,"source":item.get("source")})
         })
         .collect();
     json!({"availability":"confirmed","matches":results,"hasMore":items.len()>20,"readOnly":true})
@@ -313,5 +343,41 @@ fn music_discovery_rejects_unknown_arguments_and_redacts_provider_fields() {
     let result = discovery_projection(&json!({"results":[{"artistName":"Example",
         "identityVerified":false,"alreadyAdded":false,"imageUrl":"private"}]}));
     assert_eq!(result["matches"][0]["identityVerified"], false);
+    let name_only = discovery_projection(&json!({"results":[{
+        "artistName":"Example","identityVerified":true,"foreignArtistId":" "
+    }]}));
+    assert_eq!(name_only["matches"][0]["identityVerified"], false);
     assert!(!result.to_string().contains("private"));
 }
+
+#[cfg(test)]
+#[test]
+fn season_files_are_scoped_and_redacted() {
+    let duplicate = json!({"episodeFiles":[
+        {"seriesId":2,"id":7,"mediaInfo":{"videoCodec":"AV1"}},
+        {"seriesId":2,"id":7,"mediaInfo":{"videoCodec":"H264"}}
+    ]});
+    assert!(series_files(&duplicate, 2)[&7].is_none());
+    let data = json!({"episodes":[
+        {"seriesId":2,"episodeFileId":7,"seasonNumber":1},
+        {"seriesId":2,"episodeFileId":7,"seasonNumber":1}
+    ],"episodeFiles":[
+        {"seriesId":2,"id":7,"mediaInfo":{"videoCodec":"AV1","audioLanguages":"fra"}},
+        {"seriesId":3,"id":7,"mediaInfo":{"videoCodec":"other","path":"secret"}}
+    ]});
+    let args = SeriesArgs {
+        series_id: 2,
+        season: Some(1),
+        offset: 0,
+    };
+    let result = series_projection(&data, &args);
+    for episode in result["episodes"].as_array().unwrap() {
+        assert_eq!(episode["file"]["videoCodec"], "AV1");
+        assert_eq!(episode["file"]["audioAssessment"]["french"], true);
+    }
+    assert!(!result.to_string().contains("secret"));
+}
+
+#[cfg(test)]
+#[path = "mcp_arr_monitoring_tests.rs"]
+mod monitoring_tests;

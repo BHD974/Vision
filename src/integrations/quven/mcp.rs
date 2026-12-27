@@ -1,5 +1,5 @@
 //! Quven's remote MCP is a separate, profile-scoped, explicitly enabled provider.
-//! Vision only initializes the session and discovers tools; it never invokes them.
+//! Personal history uses a fixed read-only tool with the profile key.
 use crate::{
     error,
     models::Shared,
@@ -203,99 +203,51 @@ async fn exchange(
     ))
 }
 
-fn project_tools(payload: &Value) -> Result<Value, ApiError> {
-    let tools = payload
-        .get("tools")
-        .and_then(Value::as_array)
-        .filter(|tools| tools.len() <= MAX_TOOLS)
-        .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Catalogue MCP Quven invalide"))?;
-    if payload.get("nextCursor").is_some() {
-        return Err(error(
-            StatusCode::BAD_GATEWAY,
-            "Catalogue MCP Quven incomplet",
-        ));
-    }
-    let mut discovered = Vec::new();
-    let mut blocked = 0usize;
-    for item in tools {
-        let Some(name) = item.get("name").and_then(Value::as_str) else {
-            return Err(error(StatusCode::BAD_GATEWAY, "Outil MCP Quven invalide"));
-        };
-        if READ_TOOLS.contains(&name) {
-            if !discovered.contains(&name) {
-                discovered.push(name);
-            }
-        } else {
-            blocked += 1;
-        }
-    }
-    Ok(json!({
-        "connected": true,
-        "readOnly": true,
-        "tools": discovered,
-        "blockedTools": blocked,
-        "executionAllowed": false,
-        "discoveryOnly": true
-    }))
+#[path = "mcp/discovery.rs"]
+mod discovery;
+use discovery::project_tools;
+
+#[path = "mcp/personal.rs"]
+mod personal;
+
+#[path = "mcp/session.rs"]
+mod session;
+use session::probe;
+
+pub(crate) async fn personal_connection(c: &Shared) -> Option<String> {
+    let saved = c.quven_mcp.read().await;
+    let settings = saved.as_ref().filter(|settings| settings.enabled)?;
+    fingerprint(settings)
 }
 
-async fn probe(state: &Shared, settings: &McpSettings) -> Result<Value, ApiError> {
-    settings.validate()?;
-    let client = safe_client_with_policy(&settings.origin()?, state.network_policy).await?;
-    let mut bearer = HeaderValue::from_str(&format!("Bearer {}", settings.api_key))
-        .map_err(|_| error(StatusCode::BAD_REQUEST, "Clé MCP Quven invalide"))?;
-    bearer.set_sensitive(true);
-    let (initialized, session) = exchange(
-        &client,
-        &settings.url,
-        &bearer,
-        None,
-        None,
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": PROTOCOL,
-                "capabilities": {},
-                "clientInfo": {"name": "Vision", "version": env!("CARGO_PKG_VERSION")}
-            }
-        }),
-    )
-    .await?;
-    let version = initialized
-        .get("protocolVersion")
-        .and_then(Value::as_str)
-        .filter(|value| matches!(*value, "2025-03-26" | "2025-06-18" | "2025-11-25"))
-        .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Version MCP Quven incompatible"))?;
-    if !initialized
-        .get("capabilities")
-        .is_some_and(Value::is_object)
-    {
+pub(crate) fn fingerprint(settings: &McpSettings) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let bytes = serde_json::to_vec(&(&settings.url, &settings.api_key)).ok()?;
+    Some(crate::security::crypto::lower_hex(&Sha256::digest(bytes)))
+}
+
+pub(crate) async fn personal_history(c: &Shared, expected: &str) -> Result<Value, ApiError> {
+    let revision = c.quven_mcp_revision.load(Ordering::SeqCst);
+    let settings = c
+        .quven_mcp
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "MCP Quven non configuré"))?;
+    if !settings.enabled {
         return Err(error(
-            StatusCode::BAD_GATEWAY,
-            "Initialisation MCP Quven invalide",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "MCP Quven désactivé",
         ));
     }
-    exchange(
-        &client,
-        &settings.url,
-        &bearer,
-        session.as_deref(),
-        Some(version),
-        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-    )
-    .await?;
-    let (listed, _) = exchange(
-        &client,
-        &settings.url,
-        &bearer,
-        session.as_deref(),
-        Some(version),
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
-    )
-    .await?;
-    project_tools(&listed)
+    if fingerprint(&settings).as_deref() != Some(expected) {
+        return Err(error(StatusCode::CONFLICT, "Configuration MCP modifiée"));
+    }
+    let result = session::run(c, &settings, true).await?;
+    if c.quven_mcp_revision.load(Ordering::SeqCst) != revision {
+        return Err(error(StatusCode::CONFLICT, "Configuration MCP modifiée"));
+    }
+    Ok(result)
 }
 
 /// Quven MCP is distinct from the integration REST key and disabled by default.
@@ -308,7 +260,8 @@ pub(crate) async fn status(State(c): State<Shared>) -> Json<Value> {
         "url": saved.as_ref().filter(|settings| !settings.url.is_empty()).map(|settings| settings.url.as_str()),
         "tools": saved.as_ref().filter(|settings| settings.enabled && !settings.url.is_empty()).map(|settings| &settings.tools),
         "readOnly": true,
-        "executionAllowed": false
+        "executionAllowed": false,
+        "personalHistoryReadAllowed": saved.as_ref().is_some_and(|settings| settings.enabled && settings.tools.iter().any(|name| name == "recently_watched"))
     }))
 }
 
@@ -341,6 +294,16 @@ async fn persist(c: &Shared, settings: McpSettings) -> Result<(), ApiError> {
             )
         })?;
     }
+    let _history_guard = c.gateway.history_lock.lock().await;
+    let mut guard = c.quven_mcp.write().await;
+    if guard.as_ref().is_none_or(|old| {
+        old.enabled != settings.enabled
+            || fingerprint(old) != fingerprint(&settings)
+            || old.tools != settings.tools
+    }) {
+        crate::gateway::personal_identity::invalidate_locked(c, &["personal-quven-index.json"])
+            .await?;
+    }
     crate::storage::json_file::JsonFile::<()>::new(c.quven_mcp_file.clone())
         .save_bytes(&bytes)
         .await
@@ -350,7 +313,7 @@ async fn persist(c: &Shared, settings: McpSettings) -> Result<(), ApiError> {
                 "Enregistrement MCP impossible",
             )
         })?;
-    *c.quven_mcp.write().await = Some(settings);
+    *guard = Some(settings);
     Ok(())
 }
 

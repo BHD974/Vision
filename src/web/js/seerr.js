@@ -1,5 +1,21 @@
+import { mountPreferences } from './seerr-prefs.js';
 import {translate as tr} from './i18n.js';
 import { readApiJson } from '../api.js';
+
+export function seasonOptions(rows){
+ const counts=new Map();
+ for(const row of Array.isArray(rows)?rows:[]){
+  const n=row?.seasonNumber;
+  if(Number.isSafeInteger(n)&&n>0)counts.set(n,(counts.get(n)||0)+1);
+ }
+ return [...counts.keys()].filter(n=>counts.get(n)===1).sort((a,b)=>a-b);
+}
+
+export function selectedSeasons(options,full,selected){
+ if(full)return selected.length?null:{};
+ if(!selected.length||selected.length>100||new Set(selected).size!==selected.length)return null;
+ return selected.every(n=>options.includes(n))?{seasons:[...selected].sort((a,b)=>a-b)}:null;
+}
 
 export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = () => {}) {
  const el = id => document.getElementById(id);
@@ -20,7 +36,29 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
  const post = (path, body) => read(path, {
   method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
  });
+ function seasonPicker(options){
+  const box=el('seerr-confirm-seasons');
+  if(!box)return null;
+  box.replaceChildren();box.hidden=!options.length;
+  if(!options.length)return null;
+  const legend=document.createElement('legend');
+  legend.textContent=tr('seerr.seasons.choice','Choisissez les saisons à demander');
+  box.append(legend);
+  function option(label){
+   const line=document.createElement('label'),input=document.createElement('input');
+   input.type='checkbox';line.append(input,document.createTextNode(label));box.append(line);
+   return input;
+  }
+  const full=option(tr('discovery.dynamic.tvFull','Série complète'));
+  const checks=options.map(number=>option(tr('library.sonarr.seasonNumber','Saison {number}',{number})));
+  full.addEventListener('change',()=>{if(full.checked)for(const check of checks)check.checked=false;});
+  for(const check of checks)check.addEventListener('change',()=>{if(check.checked)full.checked=false;});
+  return ()=>selectedSeasons(options,full.checked,options.filter((_,i)=>checks[i].checked));
+ }
+ const clearPreferences = mountPreferences(el('seerr-feedback'),post,isAuthenticated);
  function clearSeerrPrivateData() {
+  clearPreferences();
+  seasonPicker([]);
   mediaReads.clear();
   generation++; requestRevision++; searchRevision++; settingsRevision++; recentRevision++;
   pending = null; requestBusy = false; nextPage = 1; hasMore = false;
@@ -142,7 +180,9 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   feedback.textContent=tr("library.feedback.checkingSuggestion","Vérification Seerr de la suggestion…");
   try {
    const intent={mediaType:item.mediaType,mediaId:item.id,is4k:false};
+   if(approvalId&&item.mediaType==='tv')intent.seasons=[...item.seasons];
    const data=await post('/api/seerr/request/validate',intent);
+   if(intent.seasons&&JSON.stringify(data.requestPreview?.seasons)!==JSON.stringify(intent.seasons))throw Error(tr('approvals.i18n.notExecutable','Cette proposition ne peut pas être exécutée.'));
    if(!current(g)||revision!==searchRevision||!stillCurrent())return false;
    if(data.valid!==true||data.availabilityVerified!==true||data.accountId<=0||data.mediaId!==item.id||data.mediaType!==item.mediaType)throw Error(tr('seerr.message.seerrConfirmationUnavailable','Confirmation Seerr indisponible.'));
    const destinations=await read('/api/seerr/destinations?mediaType='+encodeURIComponent(item.mediaType)+'&is4k=false');
@@ -160,8 +200,13 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
    const animeIndex=item.discoveryCategory==='anime'?choices.findIndex(d=>d.isAnimeDefault===true):-1;
    const index=animeIndex>=0?animeIndex:choices.findIndex(d=>d.isDefault===true);
    if(index>=0&&Array.from(select.options).some(option=>option.value===String(index)))select.value=String(index);
-   pending={intent,accountId:data.accountId,destinations:destinations.destinations,approvalId,stillCurrent};
-   el('seerr-confirm-media').textContent=(item.title||'Média')+' · '+(item.mediaType==='tv'?tr("discovery.dynamic.tvFull","Série complète"):'Film')+(item.overview?' — '+item.overview:'');
+   const options=item.mediaType==='tv'&&!approvalId?seasonOptions(data.seasonOptions):[];
+   const picker=seasonPicker(options);
+   const pick=intent.seasons?()=>({seasons:[...intent.seasons]}):picker;
+   if(options.length&&!pick)throw Error(tr('seerr.seasons.choice','Choisissez les saisons à demander'));
+   pending={intent,pick,accountId:data.accountId,destinations:destinations.destinations,approvalId,stillCurrent};
+   el('seerr-confirm-media').textContent=(item.title||'Média')+' · '+(pick?tr('storage.runtime.series','Série'):item.mediaType==='tv'?tr("discovery.dynamic.tvFull","Série complète"):'Film')+(item.overview?' — '+item.overview:'');
+   if(intent.seasons)el('seerr-confirm-media').textContent+=' · '+intent.seasons.map(number=>tr('library.sonarr.seasonNumber','Saison {number}',{number})).join(', ');
    el('seerr-confirm-account').textContent=tr("seerr.display.account","Demande effectuée via le compte Seerr : {account}",{account:data.accountDisplayName||'#'+data.accountId});
    el('seerr-confirm-status').textContent=tr("seerr.display.checked","Disponibilité vérifiée : aucune demande existante détectée pour ce format. Aucun envoi sans confirmation.");
    el('seerr-confirm-dialog').showModal();
@@ -182,10 +227,29 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
    return;
   }
   requestBusy=true;
+  const fields=pending.pick?pending.pick():{};
+  if(!fields){
+   requestBusy=false;
+   el('seerr-confirm-status').textContent=tr('seerr.seasons.required','Sélectionnez 1 à 100 saisons ou la série complète.');
+   return;
+  }
   const g=generation, chosen=pending; pending=null;
+  chosen.intent={...chosen.intent,...fields};
   el('seerr-confirm-submit').disabled=true;
   el('seerr-confirm-status').textContent=tr("library.feedback.sendingRequest","Envoi de la demande…");
   try {
+   if(chosen.intent.seasons){
+    const proposal={...chosen.intent,serverId:destination.serverId,rootFolder:destination.rootFolder};
+    const check=await post('/api/seerr/request/validate',proposal);
+    if(!current(g)||!chosen.stillCurrent()||!el('seerr-confirm-dialog').open)return;
+    const same=JSON.stringify(check.requestPreview?.seasons)===JSON.stringify(chosen.intent.seasons);
+    if(!same||check.accountId!==chosen.accountId||check.mediaId!==chosen.intent.mediaId||
+       check.mediaType!=='tv'||check.valid!==true||check.availabilityVerified!==true||
+       selection.value!==String(chosen.destinations.indexOf(destination))||
+       JSON.stringify(chosen.pick()?.seasons)!==JSON.stringify(chosen.intent.seasons)){
+     throw Error(tr('seerr.message.seerrConfirmationUnavailable','Confirmation Seerr indisponible.'));
+    }
+   }
    if(chosen.approvalId){
     const check=await read('/api/approvals/'+encodeURIComponent(chosen.approvalId)+'/preflight-seerr');
     if(!current(g)||!chosen.stillCurrent())return;
@@ -193,6 +257,7 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
     if(check.proposalId!==chosen.approvalId||check.readyForHumanConfirmation!==true||
        check.humanSessionRequired!==true||check.gatewayExecutionAllowed!==false||
        check.reviewPhase!=='approved_not_executed'||!target||
+       JSON.stringify(check.seasons??null)!==JSON.stringify(chosen.intent.seasons??null)||
        target.source!=='tmdb'||!Number.isSafeInteger(target.externalId)||
        target.externalId<=0||target.externalId!==chosen.intent.mediaId||
        (target.mediaType==='series'?'tv':target.mediaType)!==chosen.intent.mediaType){
@@ -304,15 +369,17 @@ export function createSeerr(isAuthenticated, setDashboardService, onSubmitted = 
   return preview(item,feedback,stillCurrent);
  }
  function previewApprovedMedia(item,feedback,stillCurrent) {
-  const t=item?.input?.target;
-  if(item?.status!=='approved'||item.executionAttemptedAt!=null||item.executionRequestId!=null||
+  const t=item?.input?.target,seasons=item?.input?.seasons;
+  const exact=Array.isArray(seasons)&&seasons.length>0&&seasons.length<=100&&
+   seasons.every((n,i)=>Number.isSafeInteger(n)&&n>0&&n<=9999&&(!i||n>seasons[i-1]));
+  if((t?.mediaType==='series'?!exact:seasons!=null)||item?.status!=='approved'||item.executionAttemptedAt!=null||item.executionRequestId!=null||
      item.input?.kind!=='seerr_request'||t?.source!=='tmdb'||
      !['movie','series'].includes(t.mediaType)||!Number.isSafeInteger(t.externalId)||
      t.externalId<=0||!Number.isFinite(item.expiresAt)||item.expiresAt<=Date.now()/1000){
    feedback.textContent=tr('approvals.i18n.notExecutable','Cette proposition ne peut pas être exécutée.');
    return false;
   }
-  return preview({mediaType:t.mediaType==='series'?'tv':'movie',id:t.externalId,title:item.input.title+' · TMDb #'+t.externalId},feedback,stillCurrent,item.id);
+  return preview({mediaType:t.mediaType==='series'?'tv':'movie',id:t.externalId,seasons,title:item.input.title+' · TMDb #'+t.externalId},feedback,stillCurrent,item.id);
  }
  return {clearSeerrPrivateData,loadSeerrSettingsStatus,loadSeerrRequests,previewDiscoveryMedia,previewApprovedMedia};
 }

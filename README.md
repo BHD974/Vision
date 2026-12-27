@@ -9,11 +9,7 @@
 </p>
 
 <p align="center">
-  One dashboard. Multiple services. Full control.
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Version-1.5.2-0078D4?style=flat-square">
+  <img src="https://img.shields.io/badge/Version-2.1.1-0078D4?style=flat-square">
   <img src="https://img.shields.io/badge/Rust-Backend-DEA584?style=flat-square&logo=rust">
   <img src="https://img.shields.io/badge/JavaScript-Frontend-F7DF1E?style=flat-square&logo=javascript&logoColor=black">
   <img src="https://img.shields.io/badge/Docker-Supported-2496ED?style=flat-square&logo=docker&logoColor=white">
@@ -35,11 +31,7 @@
   <a href="#contributing">Contributing</a>
 </p>
 
-<p align="center">
-  <i>Vision analyses. Jarvis assists. You decide.</i>
-</p>
-
----
+<p align="center"><i>Vision analyses. Jarvis assists. You decide.</i></p>
 
 ## Overview
 
@@ -47,7 +39,7 @@
 
 Built with Rust, Axum and native JavaScript, Vision combines media discovery, library management, monitoring, analytics and intelligent diagnostics without replacing your existing services.
 
-Vision is designed for homelab enthusiasts, media server administrators and anyone looking for greater visibility and control over their media infrastructure.
+Vision is an administrator-only control centre for self-hosted media infrastructure, not an end-user streaming or request portal. This branch documents **Vision 2.1.1 — Infinity Polish (Infinity Stone)**. The source version and deployed image version are separate; verify the image digest and the reported build before upgrading.
 
 ### Design principles
 
@@ -57,8 +49,6 @@ Vision is designed for homelab enthusiasts, media server administrators and anyo
 - **Modular** — Enable only the features you need.
 - **Security-focused** — Protected API routes and encrypted configuration.
 - **Human-controlled** — Important supported actions require explicit approval.
-
----
 
 ## Features
 
@@ -80,7 +70,7 @@ Vision is designed for homelab enthusiasts, media server administrators and anyo
 - Recently added media.
 - Interactive playback charts with daily, monthly and yearly views.
 - Tdarr monitoring.
-- Unified download monitoring for RDT-Client, qBittorrent and Synology Download Station.
+- Unified download monitoring for RDT-Client, qBittorrent, Transmission and Synology Download Station.
 - Portainer container monitoring.
 
 ### Downloads
@@ -102,20 +92,13 @@ Vision is designed for homelab enthusiasts, media server administrators and anyo
 - **Predictive Intelligence** — Identify potential infrastructure issues.
 - **Vision Context Engine** — Consolidate contextual information from connected services.
 
-### Vision 1.5.2 — J.A.R.V.I.S. expansion
-
-- 42 permission-scoped MCP tools for media searches, quality details, history, collection audits, service diagnostics and external metadata.
-- Human Approval Center with separate authenticated confirmation for supported Seerr and Radarr/Sonarr additions. No immediate ARR search or assistant execution.
-- Read-only external metadata and bounded source coverage; incomplete results are explicitly identified.
-- Frontend loading, security and notification improvements. Live integration and performance acceptance remain to be verified.
-
 ### J.A.R.V.I.S. Gateway
 
-- Permission-controlled gateway.
-- MCP integration capabilities.
-- Human Approval Center.
-- Explicit confirmation for supported media requests.
-- Controlled access to connected services.
+- Dedicated assistant credentials, REST and MCP discovery, bounded performance metrics and 58 registered tools filtered by effective grants. Tool discovery is not permission to execute a specific target.
+- Optional per-assistant delegation for Radarr, Sonarr, Lidarr and Seerr after exact selection and explicit confirmation.
+- Human Approval Center for release grabs and optional single-use confirmation for exact ARR releases.
+- Separate personal history and server-wide playback coverage.
+- Compatible MCP or REST assistants can discover their granted tools. Start with a read-only key and follow the [Gateway contract](docs/JARVIS_GATEWAY.md) and [administrator acceptance guide](docs/Operational-acceptance.md).
 
 ### What can you ask J.A.R.V.I.S.?
 
@@ -125,6 +108,9 @@ Connect a compatible assistant to Vision's permission-scoped MCP Gateway. The ex
 - "What is the current resolution and codec of the movie {movie_name}?"
 - "Find {series_name} in my library and list missing episodes."
 - "Which movies need a quality review?"
+- "Which films in {collection_name} are marked watched, unwatched or unknown on my selected Plex profile?"
+- "Which series in {library_name} have partially watched seasons?"
+- "Compare codecs, resolution, audio languages and logical sizes for films in {collection_name}."
 - "Search my music library for {artist_name}."
 - "Are any items from collection {collection_name} missing from Radarr?" (Requires a verified external collection ID.)
 
@@ -149,12 +135,47 @@ ARR import history and Plex/Quven playback history are **separate sources**. Dat
 - "Propose adding {movie_name} to my library."
 - "Prepare a request for {series_name}."
 - "Propose reviewing the quality of {movie_name}."
-- "Prepare a restart proposal for {container_name}."
+- "Explain the observed health of {container_name}."
 - "What happened to the proposal I submitted?"
 
-**An assistant can propose, but cannot approve or execute its own proposals.** Supported execution paths require a separate authenticated human decision and explicit confirmation; other actions remain proposal-only in the 1.5.2.
+**An assistant cannot approve its own Human Approval Center proposals.** Optional delegation is a separate, single-use confirmation contract, enabled explicitly per credential and operation.
+
+### The Infinity Edition — 2.1.1 Infinity Polish
+
+- **ARR Intelligence and Seerr:** exact target and release evidence, bounded searches, durable confirmation/attempt handling and readback. No automatic grabs or retry of uncertain writes.
+- **Portainer:** read-only assistant topology and diagnostics, manual administrator controls and alerts. Legacy delegated restart grants are removed.
+- **Global Playback:** bounded resumable Plex collector, independent source coverage and six history query modes. No lifetime absence claims.
+- **Plex Live First / Native Intelligence:** read catalogue, exact collection membership, shows, seasons, episodes, music and technical metadata directly, without a prior index. Read current video flags for a verified owner profile; absence of a playback counter stays unknown. Batch up to ten exact metadata IDs or up to 100 series flags per call, with optional exact genre details for up to 20 series per call. Follow pagination and preserve provider evidence.
+- **Personal History and Memory:** source-bound history indexes, grouped timeline, completion evidence, explicit editable language, genre and season preferences (including Isekai, Ecchi and VRMMO), and scoped local recommendations. Current flags are not play events, completion records or proof of manual marking. Historical genre evidence remains separate from catalogue metadata.
+- **Infrastructure Map:** observed inventory, relationships and hypothetical impact, not proof of dependency failure.
+- **Media Intelligence:** edition and duplicate evidence, quality review and explained recommendations; no media file access.
+- **Sentinel and NAS:** configure DSM File Station, Unraid or TrueNAS for read-only capacity checks. Scheduled checks and capacity alerts are opt-in. TrueNAS requires a trusted CA and WSS. See the [setup guide](docs/Infinity-2.1-upgrade.md).
+- **Recovery Center:** opt-in isolated encrypted Restic workflows for supported Vision-owned configuration and selected data. Local, SFTP and S3-compatible destinations; verification and isolated extraction are distinct from production restore. No media, external volume or stack backup.
+- **Multi-Agent:** scoped optional local Ollama and public-only NVIDIA advisory routing. No private/confidential or unclassified data sent to external advisory providers; no private-to-cloud fallback.
+- **Home Assistant:** administrator-only read-only inventory and explicitly enabled, individually confirmed light on/off actions. No general automation, assistant delegation or automatic retry.
+- **Interface:** five languages, local Theme Studio, selected personal profiles, explicit memory controls and coverage indicators. The redundant manual current-status index is retired.
+
+See the [Infinity upgrade guide](docs/Infinity-2.1-upgrade.md) and [Plex live-read contract](docs/Plex-live-first-hotfix.md) for migration, rollback, scoped arguments and provider limitations.
+
+**Validation and limitations.** The 2.1.1 release has passed Rust, JavaScript and Docker validation and a targeted, administrator-authorized live acceptance campaign. These checks do not certify every provider, account, endpoint or hardware configuration. Missing watch counters, inconsistent collection counts and unproven genres remain unknown. Animation classification requires explicit provider evidence. HDR10+ and physical file deduplication are not certified by the available Plex metadata. Global Playback and Personal History keep their own independently scheduled collection and coverage.
+
+### Gateway permissions and example workflows
+
+| Operation | Explicit scope (in addition to applicable access scopes) | Consent and execution |
+| --- | --- | --- |
+| Radarr film addition | `execute_radarr_add` | Select identity, root and quality profile; confirm exact intent |
+| Sonarr series addition | `execute_sonarr_add` | Select identity, type, root, profile and seasons; confirm |
+| Lidarr artist addition | `execute_lidarr_add` | Select MusicBrainz identity and configured profiles/root; confirm |
+| Seerr request | `execute_seerr_request` | Select media, format, destination and seasons; confirm |
+| ARR release grab | `execute_arr_grab` | Exact candidate, fresh validation and explicit consent |
+| Eligible rejected release | `execute_arr_override` plus grab grant | Separate rejection consent; technical or unknown blocks remain blocked |
+| Download Station | Read-only download access | No assistant task mutation |
+
+Begin with a dedicated read-only key. Discover permitted tools rather than assuming a grant. For an eligible delegated operation, prepare, present the exact target and effects, obtain fresh affirmative consent (typed or spoken), confirm once and inspect the durable status. If the outcome is uncertain, do not retry. Human-review workflows remain available independently. See the [confirmation contract](docs/Operational-confirmation-contract.md) and [administrator acceptance](docs/Operational-acceptance.md).
 
 ### Personalization
+
+Persistent binary settings use keyboard-accessible switches. Green with the thumb on the right means enabled. Gray with the thumb on the left means disabled. Use Space to toggle and retain the existing save step for each form. Multiple selections and partially selected module groups keep checkboxes.
 
 - Theme Studio.
 - Customizable appearance.
@@ -166,13 +187,12 @@ ARR import history and Plex/Quven playback history are **separate sources**. Dat
 ### Notifications
 
 - Gotify integration.
-- Radarr and Sonarr notifications with media details and posters.
+- Radarr, Sonarr and optional Lidarr notifications with media details and posters or album artwork; music collection is opt-in.
+- Independent category delays/priorities and optional Tdarr codec/season waiting policy.
 - Movie editions read from Radarr filenames (for example, `{edition-IMAX}`).
 - Grouped episode notifications.
 - Separate notification language, following the interface by default.
 - Centralized notification management.
-
----
 
 ## Integrations
 
@@ -193,13 +213,38 @@ Vision brings together the following services:
 | [Gotify](https://gotify.net/) | Notifications | Supported |
 | [RDT-Client](https://github.com/rogerfar/rdt-client) | Download monitoring | Supported |
 | [qBittorrent](https://www.qbittorrent.org/) | Downloads | Supported |
+| [Transmission](https://transmissionbt.com/) | Downloads | Supported |
 | Synology Download Station | Downloads | Supported |
 | [Portainer](https://www.portainer.io/) | Container monitoring | Supported |
+| Synology DSM File Station | NAS capacity | Optional read-only |
+| Unraid | NAS capacity | Optional read-only |
+| TrueNAS 25.10 | NAS capacity over trusted TLS | Optional read-only |
+| [Home Assistant](https://www.home-assistant.io/) | Home automation | Optional inventory and narrow administrator-confirmed light control |
 | [Deezer](https://www.deezer.com/) | Music discovery | Supported |
+| Wikipedia / Wikidata | Read-only web intelligence | Optional |
+| TMDb / TheTVDB | Read-only identity and metadata | Optional configuration |
+
+Representative Gateway read permissions (also grant `mcp` for tool access):
+
+| Area | Scope | Boundary |
+| --- | --- | --- |
+| Service inventory and health; Gotify evidence | `integrations` | Configuration differs from reachability; no assistant notifications |
+| ARR catalogues, profiles, release candidates and import history; Plex live catalogue and metadata; Lidarr/Deezer comparisons | `libraries` | Metadata and bounded evidence; no implied write access |
+| Seerr requests | `requests` | Request receipt/approval differs from availability |
+| Plex live playback | `playback` | Not past viewing history |
+| Selected personal history and current Plex video status | `personal_history` | No alternate account or global fallback; flags are not plays |
+| Explicit personal preferences | `memory_read` | Read-only typed administrator statements, no operational grants |
+| Global Plex playback | `global_history` | Cross-profile modes additionally require personal history |
+| ARR/RDT/DSM downloads | `downloads` | Observation; no task control through assistants |
+| Portainer inventory | `portainer` | Read-only diagnostics |
+| Tdarr | `tdarr` | Available metrics, including limited Free projections |
+| Discovery and diagnostics | `intelligence` | Optional extra scopes enable additional evidence |
+| Web identity sources | `web` | Read-only; no provider credentials exposed |
+| Human proposal review requests | `propose` | Cannot approve or execute own proposals |
+
+Not every configured integration exposes the same data through Gateway. See the [Gateway contract](docs/JARVIS_GATEWAY.md); discover the actual tools with your credential. Integration availability, provider versions and real acceptance are separate from implementation support.
 
 Vision complements these services rather than replacing them. Downloads, imports, upgrades and media file operations remain the responsibility of the connected applications.
-
----
 
 ## Installation
 
@@ -214,7 +259,7 @@ Docker is the recommended deployment method.
 - A persistent configuration volume.
 - Access to the services you wish to integrate.
 
-The public Docker image is `ghcr.io/bhd974/vision:latest`.
+The public Docker image is `ghcr.io/bhd974/vision:latest`. Public image publication is a separate release step. Check the version and immutable digest before using a new release.
 
 Set `ARR_MANAGER_ACCESS_TOKEN` in your `.env` file before starting the supplied Compose stack:
 
@@ -234,8 +279,6 @@ Follow the installation guide for deployment and configuration instructions.
 4. Configure your connected services.
 5. Enable the modules you wish to use.
 
----
-
 ## Documentation
 
 | Documentation | Description |
@@ -249,11 +292,19 @@ Follow the installation guide for deployment and configuration instructions.
 | [Tdarr Integration](docs/TDARR_INTEGRATION.md) | Media processing monitoring |
 | [J.A.R.V.I.S. Gateway](docs/JARVIS_GATEWAY.md) | Gateway architecture |
 | [Human Approval Center](docs/HUMAN_APPROVAL_MCP.md) | Approval and permission controls |
+| [Operational confirmation](docs/Operational-confirmation-contract.md) | Exact consent and delegated execution |
+| [OpenUltron compatibility](docs/OpenUltron-compatibility.md) | Recommended assistant and client limitations |
+| [Administrator acceptance](docs/Operational-acceptance.md) | Isolated validation and release checks |
 | [Theme Studio](docs/theme-studio.md) | Interface customization |
 | [Languages](docs/i18n.md) | Interface and notification languages |
+| [Infinity upgrade and acceptance](docs/Infinity-2.1-upgrade.md) | 2.1.x migration, rollback, limitations and verification |
+| [Plex Live First / Native Intelligence](docs/Plex-live-first-hotfix.md) | Current owner flags, live catalogue and grouped metadata |
+| [Agent Evaluation Lab](docs/Agent-evaluation.md) | Offline synthetic component replay |
+| [Infinity Memory](docs/Infinity-memory.md) | Personal history, explicit preferences and current Plex status |
+| [Infinity Recovery](docs/Infinity-recovery.md) | Supported encrypted backup and isolated recovery |
+| [Infinity Multi-Agent](docs/Infinity-multi-agent.md) | Optional local and public advisory boundaries |
+| [Infinity Home Assistant](docs/Infinity-home-assistant.md) | Narrow administrator controls |
 | [Changelog](CHANGELOG.md) | Release history |
-
----
 
 ## Technology Stack
 
@@ -267,8 +318,6 @@ Follow the installation guide for deployment and configuration instructions.
 | Communication | REST API / MCP |
 
 The frontend does not require a separate build process.
-
----
 
 ## Development
 
@@ -330,9 +379,7 @@ Only the configured trusted proxy may supply accepted `X-Forwarded-For` headers.
 
 When migrating legacy encrypted configuration files, Vision may create a backup with the `.enc.legacy.bak` extension.
 
-Always work with a copy of your configuration, preserve your original access token and renew existing sessions after an update.
-
----
+Always work with a copy of your configuration, preserve your original access token and renew existing sessions after an update. Back up the entire persistent configuration directory and pin the last known-good image digest before migrating. To roll back, stop the candidate, reconcile pending/uncertain operations against their providers, retain the current attempt ledger as evidence, and restore the compatible snapshot with its original token and pinned image. Never resume writes automatically from a stale snapshot.
 
 ## Architecture
 
@@ -352,9 +399,26 @@ src/
 
 The shared ARR client enforces network security policies and server-side authentication.
 
-API routes are protected by default, except for explicitly public account routes.
+```mermaid
+flowchart TD
+    Admin[Administrator browser] --> Session[Session and origin guards]
+    Agent[External assistant] --> Gateway[Bearer REST / MCP Gateway]
+    Gateway --> Grants[Scoped tool registry and authorization]
+    Session --> Review[Human Approval Center]
+    Grants --> Reads[Bounded read projections]
+    Grants --> Consent[Exact intent and single-use consent]
+    Consent --> Ledger[Durable attempt and fresh validation]
+    Review --> Ledger
+    Reads --> Adapter[Service adapters and network policy]
+    Ledger --> Adapter
+    Adapter --> Providers[Configured media and infrastructure services]
+    Reads --> State[Local encrypted settings and indexes]
+    Ledger --> State
+```
 
----
+The read and write paths have different authorization boundaries. Provider responses are untrusted; only the backend holds upstream credentials. The consent path cannot self-approve a human proposal. Vision never mounts media storage.
+
+API routes are protected by default, except for explicitly public account routes.
 
 ## Security
 
@@ -371,8 +435,6 @@ Security and user control are core principles of Vision.
 Vision does not directly modify media files. Supported media requests require explicit user confirmation.
 
 If you discover a security vulnerability, please avoid publishing sensitive details in a public issue.
-
----
 
 ## Contributing
 
@@ -399,8 +461,6 @@ All proposed changes are subject to review before being merged into the project.
 - [View pull requests](https://github.com/BHD974/Vision/pulls)
 
 
----
-
 ## License
 
 Copyright © 2026 BHD974. All rights reserved.
@@ -412,8 +472,6 @@ security auditing and community contributions.
 
 Redistribution, commercial use and distribution of modified
 versions require prior written permission.
-
----
 
 
 <p align="center">

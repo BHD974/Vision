@@ -40,6 +40,19 @@ pub(super) fn event_id(item: &Value) -> Option<String> {
     }
 }
 
+/// Projects bounded non-empty genre labels from Plex events or metadata.
+pub(super) fn genres(row: &Value) -> Option<Vec<&str>> {
+    let tags = row["Genre"].as_array()?;
+    let names: Vec<_> = tags
+        .iter()
+        .filter_map(|tag| tag["tag"].as_str())
+        .map(str::trim)
+        .filter(|tag| !tag.is_empty() && tag.len() <= 80 && !tag.chars().any(char::is_control))
+        .take(32)
+        .collect();
+    (tags.is_empty() || !names.is_empty()).then_some(names)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -25,6 +25,8 @@ mod arr_dispatch;
 mod arr_history;
 #[path = "arr_metadata.rs"]
 mod arr_metadata;
+#[path = "arr_pending.rs"]
+mod arr_pending;
 #[path = "arr_preview.rs"]
 mod arr_preview;
 pub(crate) use arr_preview::test_import;
@@ -231,9 +233,18 @@ async fn scan_source(
             .map_err(|_| "ARR baseline save failed")?;
         return Ok(());
     }
+    let categories = super::super::categories::file(c)
+        .load_or_default()
+        .await
+        .map_err(|_| "Notification categories unavailable")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     let previous_id = current.last_event;
     let language = crate::i18n::notification_language(c).await;
     let mut candidates = Vec::new();
+    let mut timestamps = BTreeMap::new();
     let mut deferred: Option<(u64, &'static str)> = None;
     let mut series_ids = BTreeMap::new();
     let mut entity_ids = BTreeMap::new();
@@ -302,6 +313,10 @@ async fn scan_source(
         } else {
             classification.kind(source)
         };
+        timestamps.insert(
+            event.id,
+            event_timestamp(event.date.as_deref()).unwrap_or(now),
+        );
         let title = event
             .source_title
             .as_deref()
@@ -326,12 +341,19 @@ async fn scan_source(
             added_at: event.id,
         });
     }
-    let complete = arr_dispatch::deliver(
+    arr_pending::deliver(
         c,
+        &client,
         preferences,
-        candidates,
-        &entity_ids,
-        &series_ids,
+        source,
+        arr_pending::Incoming {
+            candidates,
+            entity_ids,
+            series_ids,
+            timestamps,
+        },
+        &categories,
+        now,
         &language,
     )
     .await?;
@@ -343,7 +365,7 @@ async fn scan_source(
     let entry = latest.sources.entry(name.to_owned()).or_default();
     if entry.activation == activation && entry.initialized {
         entry.last_event = entry.last_event.max({
-            let next = if complete { highest } else { previous_id };
+            let next = highest.max(previous_id);
             deferred.map_or(next, |(id, _)| next.min(id.saturating_sub(1)))
         });
         baseline_file(c)

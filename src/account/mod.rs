@@ -59,9 +59,8 @@ pub(crate) async fn register(
         ));
     }
     reset_failures(&c, ip).await;
-    let salt = SaltString::generate(&mut OsRng);
     let hash = Argon2::default()
-        .hash_password(input.password.as_bytes(), &salt)
+        .hash_password(input.password.as_bytes())
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Hachage impossible"))?
         .to_string();
     let admin = Admin {
@@ -177,9 +176,8 @@ pub(crate) async fn change_password(
             "Mot de passe actuel incorrect",
         ));
     }
-    let salt = SaltString::generate(&mut OsRng);
     let new_hash = Argon2::default()
-        .hash_password(input.new_password.as_bytes(), &salt)
+        .hash_password(input.new_password.as_bytes())
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Hachage impossible"))?
         .to_string();
     let mut updated = admin.clone();
@@ -221,9 +219,8 @@ pub(crate) async fn reset_password(
     let admin = guard
         .as_ref()
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "Compte non créé"))?;
-    let salt = SaltString::generate(&mut OsRng);
     let new_hash = Argon2::default()
-        .hash_password(input.new_password.as_bytes(), &salt)
+        .hash_password(input.new_password.as_bytes())
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Hachage impossible"))?
         .to_string();
     let mut updated = admin.clone();

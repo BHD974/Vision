@@ -20,15 +20,8 @@ pub(super) async fn inspect(c: Shared) -> Vec<Value> {
             result("seerr", configured, configured, ok)
         },
         async {
-            let configured = c.lidarr.read().await.is_some();
-            let ok = configured
-                && tokio::time::timeout(
-                    LIMIT,
-                    crate::app::lidarr::gateway_library_summary(c.clone()),
-                )
-                .await
-                .is_ok_and(|r| r.is_ok());
-            result("lidarr", configured, configured, ok)
+            let settings = c.lidarr.read().await.clone();
+            arr_status(&c, settings, Service::Lidarr, "lidarr").await
         }
     );
     vec![tdarr, seerr, lidarr]

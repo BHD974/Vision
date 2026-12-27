@@ -54,3 +54,34 @@ fn replacing_a_key_token_invalidates_the_old_token_hash() {
     let new_hash = digest_token("rotated-token");
     assert!(authorized_scopes(&current, "key-1", "mcp", &new_hash).is_some());
 }
+
+#[test]
+fn execution_grants_never_imply_each_other_or_private_history() {
+    let origin = GrantedOrigin("key-1".into());
+    let credential = GrantedCredential::for_test("test-only-token");
+    let scopes: Vec<_> = SCOPES
+        .into_iter()
+        .filter(|scope| scope.starts_with("execute_"))
+        .collect();
+    assert!(!scopes.is_empty());
+    for &grant in &scopes {
+        let mut current = settings(true, false, vec!["mcp", grant]);
+        current.mcp_enabled = true;
+        for &requested in &scopes {
+            assert_eq!(
+                credential.still_authorized(&current, &origin, requested),
+                requested == grant
+            );
+        }
+        for scope in ["personal_history", "global_history", "propose"] {
+            assert!(!credential.still_authorized(&current, &origin, scope));
+        }
+        let other = GrantedOrigin("other".into());
+        assert!(!credential.still_authorized(&current, &other, grant));
+        current.keys[0].revoked = true;
+        assert!(!credential.still_authorized(&current, &origin, grant));
+        current.keys[0].revoked = false;
+        current.keys[0].token_sha256 = digest_token("replacement");
+        assert!(!credential.still_authorized(&current, &origin, grant));
+    }
+}

@@ -20,7 +20,15 @@ fn episode(item: &RecentItem) -> Option<(&str, u64)> {
 }
 
 fn same_season(a: &RecentItem, b: &RecentItem) -> bool {
-    a.kind == b.kind && matches!((episode(a), episode(b)), (Some((a, _)), Some((b, _))) if a == b)
+    let suffix = |item: &RecentItem| {
+        episode_parts(&item.title)
+            .and_then(|(_, rest)| rest.split_once('\n'))
+            .map(|(_, tail)| tail.to_owned())
+            .unwrap_or_default()
+    };
+    a.kind == b.kind
+        && matches!((episode(a), episode(b)), (Some((a, _)), Some((b, _))) if a == b)
+        && suffix(a) == suffix(b)
 }
 
 // Keep chronological order so advancing the history cursor cannot skip imports.
@@ -45,7 +53,11 @@ pub(super) fn batches(
                 end += 1;
             }
         } else {
-            while end < items.len() && end - offset < size && episode(&items[end]).is_none() {
+            while end < items.len()
+                && end - offset < size
+                && episode(&items[end]).is_none()
+                && first.kind == items[end].kind
+            {
                 end += 1;
             }
         }
@@ -135,6 +147,47 @@ mod tests {
             assert!(body.contains(&format!("{label} : 06-10")), "{language}");
             assert!(body.contains("![Poster](https://image.tmdb.org/a.jpg)"));
         }
+    }
+
+    #[test]
+    fn different_notification_kinds_keep_independent_priorities() {
+        let items: Vec<_> = ["movie", "music_album", "movie"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| RecentItem {
+                id: format!("example:{index}"),
+                title: "Example".into(),
+                kind: kind.into(),
+                added_at: index as u64,
+            })
+            .collect();
+        let groups = batches(&items, 10, &BTreeMap::new());
+        assert_eq!(
+            groups.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![1, 1, 1]
+        );
+    }
+
+    #[test]
+    fn different_technical_suffixes_are_not_combined() {
+        let items: Vec<_> = ["AV1", "H264"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, codec)| RecentItem {
+                id: format!("sonarr:{}", index + 1),
+                title: format!(
+                    "Example\nSeason : 1\nEpisode : {}\nCodec : {codec}",
+                    index + 1
+                ),
+                kind: "episode".into(),
+                added_at: index as u64 + 1,
+            })
+            .collect();
+        assert!(combined(&items).is_none());
+        assert_eq!(
+            batches(&items, 20, &BTreeMap::from([(1, 1), (2, 1)])).len(),
+            2
+        );
     }
 
     #[test]

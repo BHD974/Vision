@@ -21,6 +21,8 @@ pub(crate) async fn save(
 ) -> Result<Json<Value>, ApiError> {
     probe(&s, c.network_policy).await?;
     libraries(&read(&s, "/library/sections", c.network_policy).await?)?;
+    let _schedule_guard = c.gateway.playback_schedule.lock().await;
+    let _history_guard = c.gateway.history_lock.lock().await;
     let mut guard = c.plex.write().await;
     let secret = c.access_token.as_deref().ok_or_else(|| {
         error(
@@ -38,6 +40,21 @@ pub(crate) async fn save(
             )
         })?;
     }
+    let changed = guard
+        .as_ref()
+        .is_none_or(|old| old.url != s.url || old.api_key != s.api_key);
+    if changed {
+        global::collector::invalidate_locked(&c).await?;
+        crate::gateway::personal_identity::invalidate_locked(
+            &c,
+            &[
+                "personal-plex-index.json",
+                "personal-plex-metadata.json",
+                "personal-plex-watch-index.json",
+            ],
+        )
+        .await?;
+    }
     crate::storage::json_file::JsonFile::<()>::new(c.plex_file.clone())
         .save_bytes(&encrypted)
         .await
@@ -47,6 +64,11 @@ pub(crate) async fn save(
                 "Enregistrement Plex impossible",
             )
         })?;
+    if !changed {
+        c.gateway
+            .playback_revision
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
     *guard = Some(s);
     Ok(Json(json!({"saved":true})))
 }

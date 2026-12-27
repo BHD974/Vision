@@ -13,6 +13,7 @@ pub(crate) async fn integration_settings_status(c: &Shared, service: Service) ->
         Service::Seerr => c.seerr.read().await,
         Service::Lidarr => c.lidarr.read().await,
         Service::Rdt => return crate::rdt::status(axum::extract::State(c.clone())).await,
+        Service::HomeAssistant => return Json(json!({"configured":false,"readOnly":true})),
     };
     Json(json!({"configured":settings.is_some(),"url":settings.as_ref().map(|s|&s.url)}))
 }
@@ -46,6 +47,12 @@ pub(crate) async fn persist_integration_settings(
                 "Utiliser la configuration RDT-Client",
             ))
         }
+        Service::HomeAssistant => {
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "Utiliser la configuration Home Assistant",
+            ))
+        }
     };
     if let Some(parent) = path.parent() {
         tokio::fs::create_dir_all(parent).await.map_err(|_| {
@@ -72,6 +79,15 @@ pub(crate) async fn check_integration_connection(
     settings: &RadarrSettings,
     service: Service,
 ) -> Result<(), ApiError> {
+    integration_response(c, settings, service).await.map(drop)
+}
+
+/// Returns the successful response from the existing guarded ARR connection test.
+pub(crate) async fn integration_response(
+    c: &Shared,
+    settings: &RadarrSettings,
+    service: Service,
+) -> Result<reqwest::Response, ApiError> {
     if matches!(
         service,
         Service::Plex
@@ -80,6 +96,7 @@ pub(crate) async fn check_integration_connection(
             | Service::Rdt
             | Service::Gotify
             | Service::Seerr
+            | Service::HomeAssistant
     ) {
         return Err(error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -97,6 +114,7 @@ pub(crate) async fn check_integration_connection(
         Service::Gotify => "Adresse ou token Gotify invalide",
         Service::Seerr => "Adresse ou clé Seerr invalide",
         Service::Lidarr => "Adresse ou clé Lidarr invalide",
+        Service::HomeAssistant => "Adresse ou jeton Home Assistant invalide",
     };
     if settings.url.len() > 2048
         || !c.network_policy.valid_url(&settings.url)
@@ -119,12 +137,15 @@ pub(crate) async fn check_integration_connection(
         Service::Gotify => ("Gotify inaccessible", "Gotify a refusé la connexion"),
         Service::Seerr => ("Seerr inaccessible", "Seerr a refusé la connexion"),
         Service::Lidarr => ("Lidarr inaccessible", "Lidarr a refusé la connexion"),
+        Service::HomeAssistant => (
+            "Home Assistant inaccessible",
+            "Home Assistant a refusé la connexion",
+        ),
     };
     ArrClient::new(settings, c.network_policy)
         .await?
         .check_status(&service.status_path(), transport, rejected)
-        .await?;
-    Ok(())
+        .await
 }
 
 pub(crate) async fn settings_status(State(c): State<Shared>) -> Result<Json<Value>, ApiError> {

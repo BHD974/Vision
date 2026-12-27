@@ -1,6 +1,5 @@
 use super::favicon_validation::assert_high_resolution_ico;
 use super::*;
-
 #[tokio::test]
 async fn optimized_vision_logo_and_favicon_are_valid_distinct_formats() {
     let state = test_state(std::path::Path::new("/unused-test-config"));
@@ -12,7 +11,6 @@ async fn optimized_vision_logo_and_favicon_are_valid_distinct_formats() {
     let logo_bytes = logo_response.bytes().await.unwrap();
     assert!(logo_bytes.len() > 8, "Bundled logo should contain PNG data");
     assert!(logo_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
-
     let favicon_response = client
         .get(format!("{base}/favicon.ico"))
         .send()
@@ -29,7 +27,6 @@ async fn security_headers_cover_public_assets_and_protected_api_responses() {
     let state = test_state(std::path::Path::new("/unused-test-config"));
     let (base, task) = test_server(build_router(state)).await;
     let client = reqwest::Client::new();
-
     for path in [
         "/",
         "/dashboard.css",
@@ -60,10 +57,8 @@ async fn security_headers_cover_public_assets_and_protected_api_responses() {
             assert_eq!(response.status(), StatusCode::OK);
         }
     }
-
     task.abort();
 }
-
 #[tokio::test]
 async fn dashboard_assets_are_served_with_expected_content_types() {
     let state = test_state(std::path::Path::new("/unused-test-config"));
@@ -75,6 +70,16 @@ async fn dashboard_assets_are_served_with_expected_content_types() {
             "/web/api.js",
             "text/javascript; charset=utf-8",
             "export function apiFetch",
+        ),
+        (
+            "/web/js/agents.js",
+            "text/javascript; charset=utf-8",
+            "export function mountAgents",
+        ),
+        (
+            "/web/js/home-assistant.js",
+            "text/javascript; charset=utf-8",
+            "export function mountHomeAssistant",
         ),
         (
             "/web/js/lidarr.js",
@@ -231,7 +236,6 @@ async fn dashboard_assets_are_served_with_expected_content_types() {
     }
     task.abort();
 }
-
 #[tokio::test]
 async fn protected_get_routes_reject_anonymous_requests() {
     let state = test_state(std::path::Path::new("/unused-test-config"));
@@ -250,6 +254,10 @@ async fn protected_get_routes_reject_anonymous_requests() {
         "/api/plex/recently-added",
         "/api/plex/sessions",
         "/api/plex/overview",
+        "/api/settings/gateway/personal-schedule",
+        "/api/settings/gateway/personal-timeline",
+        "/api/portainer/2/topology",
+        "/api/plex/global-index",
         "/api/settings/plex",
         "/api/settings/rdt",
         "/api/downloads/rdt",
@@ -293,7 +301,6 @@ async fn protected_get_routes_reject_anonymous_requests() {
     }
     task.abort();
 }
-
 #[tokio::test]
 async fn removed_tdarr_history_route_is_not_exposed() {
     let state = test_state(std::path::Path::new("/unused-test-config"));
@@ -313,7 +320,6 @@ async fn removed_tdarr_history_route_is_not_exposed() {
     assert_eq!(authenticated.status(), StatusCode::NOT_FOUND);
     task.abort();
 }
-
 #[tokio::test]
 async fn tampered_session_is_rejected_by_router() {
     let state = test_state(std::path::Path::new("/unused-test-config"));
@@ -329,7 +335,6 @@ async fn tampered_session_is_rejected_by_router() {
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     task.abort();
 }
-
 #[tokio::test]
 async fn mock_service_is_reachable_only_with_test_policy() {
     let (base, task) = test_server(Router::new().route("/", get(|| async { "mock" }))).await;
@@ -341,7 +346,6 @@ async fn mock_service_is_reachable_only_with_test_policy() {
     assert_eq!(response.text().await.unwrap(), "mock");
     task.abort();
 }
-
 #[tokio::test]
 async fn session_cookie_rejects_invalid_version_and_expiry() {
     let state = test_state(std::path::Path::new("/unused-test-config"));
@@ -372,7 +376,6 @@ async fn session_cookie_rejects_invalid_version_and_expiry() {
     }
     task.abort();
 }
-
 #[tokio::test]
 async fn tdarr_settings_writes_require_authentication() {
     let state = test_state(std::path::Path::new("/unused-test-config"));

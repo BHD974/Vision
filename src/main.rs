@@ -2,7 +2,8 @@ mod domain;
 mod models;
 #[path = "integrations/specials.rs"]
 mod specials;
-mod storage;
+/// Internal storage primitives; no additional HTTP exposure.
+pub mod storage;
 use crate::{manual_grab::*, radarr_search::*, specials::*};
 #[path = "integrations/manual_grab.rs"]
 mod manual_grab;

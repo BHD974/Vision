@@ -17,10 +17,15 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
-      - run: cargo check --locked
-      - run: cargo test --locked
-      - run: node --test tests/*.test.js
-      - run: docker build --tag vision:validation .
+      - run: rustup component add rustfmt clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked --all-targets
+      - run: node --test 'tests/**/*.test.js'
+      - run: docker build --build-arg "VISION_BUILD_SHA=$GITHUB_SHA" --tag vision:validation .
       - run: docker image inspect vision:validation
   publish:
     needs: validate
@@ -34,7 +39,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: docker build --tag ghcr.io/bhd974/vision:latest .
+      - run: docker build --build-arg "VISION_BUILD_SHA=$GITHUB_SHA" --tag ghcr.io/bhd974/vision:latest .
       - env:
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
         run: |

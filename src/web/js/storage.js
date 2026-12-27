@@ -1,5 +1,6 @@
 import { apiFetch } from '../api.js';
-import { storageSources,scanQuvenStorage } from './storage-sources.js';
+import { mountRecovery } from './recovery.js';
+import { storageSources,scanQuvenStorage,nasSnapshot,readDsmCapacity,readUnraidCapacity,readTrueNasCapacity,nasCapabilities } from './storage-sources.js';
 import { formatTdarrMetric } from './tdarr.js';
 import { fileName } from './dom.js';
 import { qualityAssessment } from './quality.js';
@@ -114,9 +115,202 @@ function renderStorage(radarr,sonarr,quven,tdarr,errors,objectives){
  if(!largest.childElementCount)largest.textContent=tr('storage.runtime.noLargeFiles',"Aucun fichier volumineux disponible.");
  return summary;
 }
+function snapshotPanel(isAuthenticated){
+ const anchor=el('storage-source-cards');
+ if(!anchor?.before)return ()=>{};
+ const t=(fr,en,es,it,de)=>({fr,en,es,it,de}[currentLocale().split('-')[0]]||en);
+ const node=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text});
+ const panel=document.createElement('details');
+ const title=node('summary',t('NAS · aperçu local','NAS · local preview','NAS · vista local','NAS · anteprima locale','NAS · lokale Vorschau'));
+ const about=node('p',t('Réponse JSON expurgée uniquement. Aucune connexion au NAS.','Redacted JSON only. No NAS connection.','Solo JSON depurado. Sin conexión al NAS.','Solo JSON anonimizzato. Nessun accesso al NAS.','Nur bereinigtes JSON. Keine NAS-Verbindung.'));
+ const capabilityList=document.createElement('div');
+ const capabilityLabels={
+  manualRead:t('Lecture ponctuelle disponible','Manual read available','Lectura manual disponible','Lettura manuale disponibile','Manuelle Abfrage verfügbar'),
+  previewOnly:t('Aperçu JSON uniquement','JSON preview only','Solo vista JSON','Solo anteprima JSON','Nur JSON-Vorschau'),
+  unsupported:t('Non pris en charge','Not supported','No compatible','Non supportato','Nicht unterstützt')
+ };
+ capabilityList.append(node('p',t('Capacités de Vision, connexion et permissions non vérifiées.','Vision capabilities, connection and permissions unverified.',
+  'Capacidades de Vision, conexión y permisos no verificados.','Funzioni di Vision, connessione e permessi non verificati.','Vision-Funktionen, Verbindung und Berechtigungen ungeprüft.')));
+ for(const row of nasCapabilities()){
+  capabilityList.append(node('p',row.platform+' · '+capabilityLabels[row.mode]));
+ }
+ capabilityList.append(node('p',t('SMART et télémétrie des disques : indisponibles.','SMART and disk telemetry: unavailable.',
+  'SMART y telemetría de discos: no disponibles.','SMART e telemetria dischi: non disponibili.','SMART und Laufwerkstelemetrie: nicht verfügbar.')));
+ const source=document.createElement('select');
+ source.setAttribute('aria-label',t('Format de la réponse','Response format','Formato de respuesta','Formato della risposta','Antwortformat'));
+ for(const [code,label] of [['dsm','DSM · File Station list_share'],['truenas','TrueNAS · pool.query'],['unraid','Unraid · GraphQL array']]){
+  const option=node('option',label);option.value=code;source.append(option);
+ }
+ const input=document.createElement('textarea');
+ input.setAttribute('aria-label','JSON');input.spellcheck=false;input.autocomplete='off';
+ const show=node('button',t('Examiner','Review','Revisar','Esamina','Prüfen'));
+ const clear=node('button',t('Effacer','Clear','Borrar','Cancella','Löschen'));
+ show.type=clear.type='button';
+ const output=document.createElement('div');
+ output.setAttribute('aria-live','polite');
+ function reset(){input.value='';output.replaceChildren();}
+ function close(){reset();panel.open=false;clearLive();live.open=false;clearUnraid();unraid.open=false;clearPools();pools.open=false;}
+ clear.addEventListener('click',reset);
+ source.addEventListener('change',reset);
+ input.addEventListener('input',()=>output.replaceChildren());
+ panel.addEventListener('toggle',()=>{if(!panel.open)reset();});
+ show.addEventListener('click',()=>{
+  if(!isAuthenticated()||location.hash!=='#storage'){close();return;}
+  const report=nasSnapshot(source.value,input.value);
+  reset();
+  render(report,output);
+ });
+ function render(report,output,stamp){
+  if(!report.items.length){
+   output.append(node('p',t('Mesures indisponibles','Measurements unavailable','Medidas no disponibles','Misure non disponibili','Messwerte nicht verfügbar')));
+   return;
+  }
+  const supplied=t('Lignes fournies, date inconnue','Supplied rows, date unknown','Filas recibidas, fecha desconocida','Righe fornite, data ignota','Gelieferte Zeilen, Datum unbekannt');
+  const partial=t('Couverture partielle','Partial coverage','Cobertura parcial','Copertura parziale','Teilweise erfasst');
+  output.append(node('p',(stamp||supplied)+(report.coverage==='partial'?' · '+partial:'')));
+  const free=t('Libre','Free','Libre','Libero','Frei');
+  const yes=t('Oui','Yes','Sí','Sì','Ja'),no=t('Non','No','No','No','Nein');
+  const labels={healthy:t('Bon état','Healthy','Estado correcto','Integro','Gesund'),warning:t('Avertissement','Warning','Aviso','Avviso','Warnung'),
+   readOnlyVolume:t('Volume en lecture seule','Read-only volume','Volumen de solo lectura','Volume in sola lettura','Schreibgeschütztes Volume')};
+  for(const item of report.items){
+   const parts=['#'+item.ordinal];
+   const quantity=n=>n.toLocaleString(currentLocale())+' '+item.unit;
+   parts.push(free+' / Total · '+(item.total===null?'—':quantity(item.free)+' / '+quantity(item.total)));
+   for(const [field,label] of Object.entries(labels)){
+    if(Object.hasOwn(item,field))parts.push(label+' · '+(item[field]===null?'—':item[field]?yes:no));
+   }
+   output.append(node('p',parts.join(' · ')));
+  }
+ }
+ const storedButton=()=>{
+  const button=node('button',tr('nas.read','Lire avec la connexion enregistrée'));
+  button.type='button';return button;
+ };
+ const savedDsm=storedButton(),savedUnraid=storedButton();
+ const missing=()=>tr('nas.missing','Configurez la connexion dans Paramètres → Intégrations.');
+ const live=document.createElement('details');
+ const heading=node('summary','DSM · File Station');
+ const account=node('p',t('Utiliser le compte Download Station pour cette lecture uniquement.','Use the Download Station account for this read only.',
+  'Usar la cuenta Download Station solo para esta lectura.','Usa l’account Download Station solo per questa lettura.','Download Station-Konto nur für diese Abfrage nutzen.'));
+ const note=node('p',t('Plusieurs partages peuvent désigner le même volume. Ne pas additionner.','Shares can reference the same volume. Do not add them up.',
+  'Varios recursos pueden compartir volumen. No sumar.','Più condivisioni possono usare lo stesso volume. Non sommare.','Freigaben können dasselbe Volume nutzen. Nicht addieren.'));
+ const run=node('button',t('Lire les capacités DSM','Read DSM capacities','Consultar capacidad DSM','Leggi capacità DSM','DSM-Kapazitäten lesen'));
+ run.type='button';
+ const result=document.createElement('div');
+ result.setAttribute('aria-live','polite');
+ const messages={
+  busy:t('Lecture DSM déjà en cours','DSM read already in progress','Lectura DSM en curso','Lettura DSM già in corso','DSM-Abfrage läuft bereits'),
+  unavailable:t('Lecture DSM impossible','DSM read failed','Error de lectura DSM','Lettura DSM fallita','DSM-Abfrage fehlgeschlagen'),
+  unknown:t('Mesures inconnues','Unknown measurements','Medidas desconocidas','Misure sconosciute','Messwerte unbekannt'),
+  denied:t('Accès refusé ou connexion à vérifier','Access denied or check sign-in','Acceso denegado o revisar acceso','Accesso negato o da verificare','Zugriff verweigert oder Anmeldung prüfen'),
+  unsupported:t('API incompatible ou absente','Incompatible or missing API','API incompatible o ausente','API incompatibile o assente','API fehlt oder ist inkompatibel'),
+  notConfigured:t('Download Station non configuré','Download Station not configured','Download Station sin configurar','Download Station non configurata','Download Station nicht konfiguriert'),
+  changed:t('Configuration modifiée, résultat écarté','Settings changed, result discarded','Configuración modificada, resultado descartado','Configurazione cambiata, risultato scartato','Einstellungen geändert, Ergebnis verworfen'),
+  logoutFailed:t('Fermeture de session DSM non confirmée','DSM logout unconfirmed','Cierre DSM sin confirmar','Disconnessione DSM non confermata','DSM-Abmeldung nicht bestätigt')
+ };
+ let pending=null;
+ function clearLive(){
+  pending?.abort();pending=null;run.disabled=savedDsm.disabled=false;result.replaceChildren();
+ }
+ live.addEventListener('toggle',()=>{if(!live.open)clearLive();});
+ async function readDsm(stored){
+  if(pending||!live.open||!isAuthenticated()||location.hash!=='#storage')return;
+  const ticket=new AbortController();
+  pending=ticket;run.disabled=savedDsm.disabled=true;
+  result.textContent=t('Lecture…','Reading…','Leyendo…','Lettura…','Lesen…');
+  const report=await readDsmCapacity(ticket.signal,stored).catch(()=>({state:'unavailable'}));
+  if(pending!==ticket)return;
+  pending=null;run.disabled=savedDsm.disabled=false;result.replaceChildren();
+  if(!live.open||!isAuthenticated()||location.hash!=='#storage')return;
+  if(report.state!=='measured'){result.textContent=stored&&report.state==='notConfigured'?missing():messages[report.state];return;}
+  render(report,result,'DSM · '+new Date(report.observedAt*1000).toLocaleString(currentLocale()));
+ }
+ run.addEventListener('click',()=>readDsm(false));
+ savedDsm.addEventListener('click',()=>readDsm(true));
+ live.append(heading,savedDsm,note,account,run,result);
+ const unraid=document.createElement('details');
+ const unraidUrl=document.createElement('input'),unraidKey=document.createElement('input');
+ const urlLabel=node('label',t('Adresse Unraid','Unraid address','Dirección Unraid','Indirizzo Unraid','Unraid-Adresse'));
+ const keyLabel=node('label',t('Clé API en lecture seule','Read-only API key','Clave API de lectura','Chiave API di lettura','Nur-Lese-API-Schlüssel'));
+ unraidUrl.type='url';unraidKey.type='password';
+ unraidUrl.autocomplete=unraidKey.autocomplete='off';
+ urlLabel.append(unraidUrl);keyLabel.append(unraidKey);
+ const unraidNote=node('p',t('Adresse de confiance (HTTPS recommandé), clé limitée à la lecture. Clé non conservée.',
+  'Trusted address (HTTPS recommended), read-only key. Key not retained.',
+  'Dirección de confianza (HTTPS recomendado), clave de solo lectura. Clave no guardada.',
+  'Indirizzo attendibile (HTTPS consigliato), chiave di sola lettura. Chiave non salvata.',
+  'Vertrauenswürdige Adresse (HTTPS empfohlen), Nur-Lese-Schlüssel. Schlüssel wird nicht gespeichert.'));
+ const unraidRun=node('button',t('Autoriser cette lecture','Authorize this read','Autorizar esta lectura','Autorizza questa lettura','Diese Abfrage erlauben'));
+ unraidRun.type='button';
+ const unraidResult=document.createElement('div');unraidResult.setAttribute('aria-live','polite');
+ let unraidPending=null;
+ function clearUnraid(){
+  unraidPending?.abort();unraidPending=null;unraidRun.disabled=savedUnraid.disabled=false;
+  unraidUrl.value=unraidKey.value='';unraidResult.replaceChildren();
+ }
+ unraid.addEventListener('toggle',()=>{if(!unraid.open)clearUnraid();});
+ async function readUnraid(stored){
+  if(unraidPending||!unraid.open||!isAuthenticated()||location.hash!=='#storage')return;
+  const url=unraidUrl.value.trim(),key=unraidKey.value;
+  unraidKey.value='';unraidResult.replaceChildren();
+  if(!stored&&(!url||!key)){unraidResult.textContent=messages.unknown;return;}
+  const ticket=new AbortController();unraidPending=ticket;unraidRun.disabled=savedUnraid.disabled=true;
+  const report=await readUnraidCapacity(url,key,ticket.signal,stored).catch(()=>({state:'unavailable'}));
+  if(unraidPending!==ticket)return;
+  unraidPending=null;unraidRun.disabled=savedUnraid.disabled=false;
+  if(!unraid.open||!isAuthenticated()||location.hash!=='#storage')return;
+  if(report.state!=='measured'){
+   if(report.state==='notConfigured'){unraidResult.textContent=missing();return;}
+   unraidResult.textContent=report.state==='unavailable'?t('Lecture Unraid impossible','Unraid read failed','Error de lectura Unraid','Lettura Unraid fallita','Unraid-Abfrage fehlgeschlagen'):messages[report.state];
+   return;
+  }
+  render(report,unraidResult,'Unraid · '+new Date(report.observedAt*1000).toLocaleString(currentLocale()));
+ }
+ unraidRun.addEventListener('click',()=>readUnraid(false));
+ savedUnraid.addEventListener('click',()=>readUnraid(true));
+ const manual=document.createElement('details');
+ manual.append(node('summary',tr('nas.manual','Lecture ponctuelle')),unraidNote,urlLabel,keyLabel,unraidRun);
+ manual.addEventListener('toggle',()=>{if(!manual.open)unraidUrl.value=unraidKey.value='';});
+ unraid.append(node('summary','Unraid · GraphQL'),savedUnraid,manual,unraidResult);
+ const pools=document.createElement('details'),readPools=storedButton(),poolResult=document.createElement('div');
+ poolResult.setAttribute('aria-live','polite');
+ pools.append(node('summary','TrueNAS · WSS'),readPools,poolResult);
+ let poolTicket=null;
+ function clearPools(){
+  poolTicket?.abort();poolTicket=null;readPools.disabled=false;poolResult.replaceChildren();
+ }
+ pools.addEventListener('toggle',()=>{if(!pools.open)clearPools();});
+ readPools.addEventListener('click',async()=>{
+  if(poolTicket||!pools.open||!isAuthenticated()||location.hash!=='#storage')return;
+  const ticket=new AbortController();poolTicket=ticket;readPools.disabled=true;poolResult.replaceChildren();
+  const report=await readTrueNasCapacity(ticket.signal).catch(()=>({state:'unavailable'}));
+  if(poolTicket!==ticket)return;
+  poolTicket=null;readPools.disabled=false;
+  if(!pools.open||!isAuthenticated()||location.hash!=='#storage')return;
+  if(report.state==='measured')render(report,poolResult,'TrueNAS · '+new Date(report.observedAt*1000).toLocaleString(currentLocale()));
+  else if(report.state==='notConfigured')poolResult.textContent=missing();
+  else poolResult.textContent=report.state==='unavailable'?tr('nas.failed','Résultat non confirmé.'):messages[report.state];
+ });
+ panel.append(title,about,capabilityList,source,input,show,clear,output);anchor.before(panel,live,unraid,pools);
+ globalThis.addEventListener?.('pagehide',close);
+ globalThis.addEventListener?.('hashchange',close);
+ return ()=>{
+  globalThis.removeEventListener?.('pagehide',close);
+  globalThis.removeEventListener?.('hashchange',close);
+  close();panel.remove();live.remove();unraid.remove();pools.remove();
+ };
+}
+
 export function createStorage(isAuthenticated,objectives){
- let generation=0,loading=false,lastResult=null;
+ let generation=0,loading=false,lastResult=null,closePreview=null;
+ function refreshPreview(){
+  closePreview?.();
+  const closeNas=snapshotPanel(isAuthenticated);
+  const closeRecovery=mountRecovery(el('storage-source-cards'),isAuthenticated);
+  closePreview=()=>{closeNas();closeRecovery();};
+ }
  function clearStorage(){
+  closePreview?.();closePreview=null;
   generation++;loading=false;lastResult=null;
   for(const id of ['storage-source-cards','storage-libraries','storage-breakdown','storage-largest','storage-sonarr-libraries','storage-sonarr-breakdown','storage-sonarr-largest'])el(id).replaceChildren();
   el('storage-status').textContent=tr('storage.runtime.signIn',"Connexion requise.");
@@ -124,6 +318,7 @@ export function createStorage(isAuthenticated,objectives){
  }
  async function loadStorage(){
   if(!isAuthenticated()||loading||location.hash!=='#storage')return;
+  if(!closePreview)refreshPreview();
   const ticket=++generation;loading=true;lastResult=null;
   el('storage-refresh').disabled=true;el('storage-status').textContent=tr('storage.runtime.readonlyScan',"Analyse en lecture seule…");
   const names=['/api/radarr/movies','/api/sonarr/storage','/api/quven/statistics','/api/tdarr/statistics'];
@@ -166,7 +361,8 @@ export function createStorage(isAuthenticated,objectives){
     tr('storage.runtime.quvenFailure','{label} · {count} échec(s) · vérifier les autorisations et le diagnostic Quven',{label:inventoryLabel,count:review.errors}):
     tr('storage.runtime.quvenSummary','{count} médias · {pages} pages · {unknown} tailles inconnues · {size} logiques · {label} · non additionné aux autres sources',{count:review.count,pages:review.pages,unknown:review.unknown,size:storageSize(review.knownBytes),label:inventoryLabel});
    card(cards,tr('storage.runtime.inspected',"Quven · Inventaire inspecté"),detail);
-   for(const item of review.largest)card(cards,'Quven · '+item.title,storageSize(item.bytes)+' · '+(item.type==='show'?tr('storage.runtime.series','Série'):tr('storage.runtime.movie','Film'))+' · '+(item.addedAt?tr('storage.runtime.addedDate','Ajout : {date}',{date:new Date(item.addedAt).toLocaleDateString(currentLocale())}):tr('storage.runtime.unknownDate',"Date inconnue"))+tr('storage.runtime.reviewOnly'," · examen manuel"));
+   for(const item of review.largest)card(cards,'Quven · '+item.title,storageSize(item.bytes)+' · '+(item.type==='show'?tr('storage.runtime.series','Série'):tr('storage.runtime.movie','Film'))
+    +' · '+(item.addedAt?tr('storage.runtime.addedDate','Ajout : {date}',{date:new Date(item.addedAt).toLocaleDateString(currentLocale())}):tr('storage.runtime.unknownDate',"Date inconnue"))+tr('storage.runtime.reviewOnly'," · examen manuel"));
 
   }else if(!inventoryFailure){
 
@@ -184,7 +380,7 @@ export function createStorage(isAuthenticated,objectives){
    tr('storage.runtime.partialResult','Analyse partielle · {count} source(s) indisponible(s).',{count:errors.length}):
    tr('storage.runtime.sourceDone',"Sources consultées · données déclarées, sans addition inter-services."))+detail;
  }
- document.addEventListener?.('vision:language',()=>{if(isAuthenticated()&&!loading&&location.hash==='#storage')drawResult();});
+ document.addEventListener?.('vision:language',()=>{if(isAuthenticated()&&!loading&&location.hash==='#storage'){refreshPreview();drawResult();}});
  el('storage-refresh').addEventListener('click',loadStorage);
  return {loadStorage,clearStorage};
 }

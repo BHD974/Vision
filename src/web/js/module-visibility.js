@@ -248,6 +248,7 @@ export function mountModuleVisibility() {
    section.append(title.wrapper);
    for(const module of group.modules){
     const row=checkbox(module.label,!hidden.has(module.id),visible=>setVisibility([module.id],visible));
+    row.input.role='switch';
     row.wrapper.classList.add('vision-module-item');
     section.append(row.wrapper);
    }

@@ -28,7 +28,7 @@ pub(crate) fn now() -> u64 {
 }
 pub(crate) fn sign(secret: &str, payload: &str) -> Option<String> {
     let key = crate::security::crypto::derive_subkey(secret, b"session")?;
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&key).ok()?;
+    let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(&key).ok()?;
     mac.update(payload.as_bytes());
     Some(
         mac.finalize()
@@ -38,7 +38,7 @@ pub(crate) fn sign(secret: &str, payload: &str) -> Option<String> {
             .collect(),
     )
 }
-fn unique_session_cookie(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn unique_session_cookie(headers: &HeaderMap) -> Option<&str> {
     let mut session = None;
     for header in headers.get_all(header::COOKIE) {
         let header = header.to_str().ok()?;

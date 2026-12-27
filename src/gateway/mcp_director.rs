@@ -1,28 +1,38 @@
-//! TMDb director filmography: bounded external credits, with explicit scope limits.
+//! TMDb movie credits: bounded external credits, with explicit scope limits.
 use super::*;
 
 const LIMIT: usize = 100;
 
-fn project(value: &Value, id: u64) -> Value {
+#[derive(Clone, Copy)]
+pub(super) enum Role {
+    Actor,
+    Director,
+}
+
+fn project(value: &Value, id: u64, role: Role) -> Value {
+    let (section, scope) = match role {
+        Role::Actor => ("cast", "creditedCastMoviesAtRequestTime"),
+        Role::Director => ("crew", "creditedDirectorMoviesAtRequestTime"),
+    };
     if value["id"].as_u64() != Some(id) {
         return json!({"availability":"unavailable","items":[],"membershipVerified":false});
     }
-    let Some(credits) = value["movie_credits"]["crew"].as_array() else {
+    let Some(credits) = value["movie_credits"][section].as_array() else {
         return json!({"availability":"unavailable","items":[],"membershipVerified":false});
     };
-    let directed: Vec<&Value> = credits
+    let selected: Vec<&Value> = credits
         .iter()
-        .filter(|item| item["job"] == "Director")
+        .filter(|item| matches!(role, Role::Actor) || item["job"] == "Director")
         .collect();
-    if directed.is_empty() {
+    if selected.is_empty() {
         return json!({"availability":"incomplete","items":[],"membershipVerified":false});
     }
-    if directed.len() > LIMIT {
+    if selected.len() > LIMIT {
         return json!({"availability":"tooLarge","items":[],"membershipVerified":false});
     }
     let mut ids = std::collections::HashSet::new();
     let mut items = Vec::new();
-    for film in directed {
+    for film in selected {
         let Some(tmdb_id) = film["id"].as_u64().filter(|id| *id > 0) else {
             return json!({"availability":"incomplete","items":[],"membershipVerified":false});
         };
@@ -41,12 +51,12 @@ fn project(value: &Value, id: u64) -> Value {
             !name.trim().is_empty() && !name.chars().any(char::is_control)
         }).map(|name|name.chars().take(120).collect::<String>()),
         "items":items,"membershipVerified":true,"membershipSource":"tmdbPersonMovieCredits",
-        "membershipScope":"creditedDirectorMoviesAtRequestTime",
+        "membershipScope":scope,
         "completeLifetimeFilmographyEstablished":false,
         "sourceUrl":format!("https://www.themoviedb.org/person/{id}"),"readOnly":true})
 }
 
-pub(super) async fn resolve(c: &Shared, id: u64, language: Option<&str>) -> Value {
+pub(super) async fn resolve(c: &Shared, id: u64, language: Option<&str>, role: Role) -> Value {
     if id == 0 || web::language(language).is_none() {
         return json!({"availability":"invalid","items":[],"membershipVerified":false});
     }
@@ -57,8 +67,9 @@ pub(super) async fn resolve(c: &Shared, id: u64, language: Option<&str>) -> Valu
     else {
         return json!({"availability":"unavailable","items":[],"membershipVerified":false});
     };
-    let mut url = url::Url::parse(&format!("https://api.themoviedb.org/3/person/{id}"))
-        .expect("fixed TMDb host and numeric person ID");
+    let Ok(mut url) = url::Url::parse(&format!("https://api.themoviedb.org/3/person/{id}")) else {
+        return json!({"availability":"unavailable","items":[],"membershipVerified":false});
+    };
     let locale = match web::language(language).unwrap_or("en") {
         "fr" => "fr-FR",
         "es" => "es-ES",
@@ -76,12 +87,30 @@ pub(super) async fn resolve(c: &Shared, id: u64, language: Option<&str>) -> Valu
             .unwrap_or(Value::Null),
         Err(_) => Value::Null,
     };
-    project(&value, id)
+    project(&value, id, role)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn project(value: &Value, id: u64) -> Value {
+        super::project(value, id, Role::Director)
+    }
+
+    #[test]
+    fn cast_is_separate_from_crew_and_requires_a_unique_movie_identity() {
+        let mut credits = json!({"id":8,"movie_credits":{
+            "crew":[{"id":2,"title":"Film","job":"Director"}],
+            "cast":[{"id":3,"title":"Film"}]}});
+        let result = super::project(&credits, 8, Role::Actor);
+        assert_eq!(result["items"], json!([{"tmdbId":3,"title":"Film"}]));
+        assert_eq!(result["membershipScope"], "creditedCastMoviesAtRequestTime");
+        credits["movie_credits"]["cast"] = json!([{"id":3,"title":"A"},{"id":3,"title":"B"}]);
+        let result = super::project(&credits, 8, Role::Actor);
+        assert_eq!(result["membershipVerified"], false);
+    }
+
     #[test]
     fn only_exact_director_movie_ids_count() {
         let credits = json!({"id":525,"name":"Director","movie_credits":{"crew":[

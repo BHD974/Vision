@@ -4,7 +4,7 @@ use serde_json::Value;
 #[path = "arr_format.rs"]
 mod arr_format;
 #[path = "arr_media_info.rs"]
-mod arr_media_info;
+pub(super) mod arr_media_info;
 
 #[derive(Deserialize)]
 struct Movie {
@@ -55,10 +55,7 @@ fn album_title(album: &Album, id: u64, artist_id: u64) -> Option<String> {
         .and_then(|date| date.get(..4))
         .and_then(|year| year.parse::<u16>().ok())
         .filter(|year| *year > 0);
-    Some(match year {
-        Some(year) => format!("{title} ({year})"),
-        None => title,
-    })
+    Some(arr_format::with_year(&title, year.map(u64::from)))
 }
 
 #[derive(Deserialize)]
@@ -82,16 +79,7 @@ fn poster(images: &[Artwork]) -> Option<String> {
         .filter(|image| matches!(image.cover_type.as_str(), "poster" | "cover"))
         .find_map(|image| {
             let url = image.remote_url.as_deref()?;
-            let path = url
-                .strip_prefix("https://image.tmdb.org/")
-                .or_else(|| url.strip_prefix("https://artworks.thetvdb.com/"))
-                .or_else(|| url.strip_prefix("https://coverartarchive.org/"))?;
-            (url.len() <= 512
-                && !path.is_empty()
-                && path
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.')))
-            .then(|| url.to_owned())
+            super::super::super::artwork::safe(url).then(|| url.to_owned())
         })
 }
 
@@ -99,16 +87,14 @@ fn movie_title(movie: &Movie, id: u64) -> Option<String> {
     if movie.id != id || movie.title.trim().is_empty() {
         return None;
     }
-    Some(match movie.year.filter(|year| *year > 0) {
-        Some(year) => format!("{} ({year})", movie.title),
-        None => movie.title.clone(),
-    })
+    Some(arr_format::with_year(&movie.title, movie.year))
 }
 
 async fn official_title(
     client: &ArrClient<'_>,
     source: Source,
     event: &HistoryEvent,
+    language: &str,
 ) -> Option<(String, Option<String>)> {
     match source {
         Source::Radarr => {
@@ -119,7 +105,8 @@ async fn official_title(
                 .ok()?;
             let movie: Movie = serde_json::from_value(raw.clone()).ok()?;
             let title = movie_title(&movie, id)?;
-            Some((arr_format::movie(&title, &raw), poster(&movie.images)))
+            let body = arr_format::movie(&title, &raw, language);
+            Some((body, poster(&movie.images)))
         }
         Source::Sonarr => {
             let id = event.episode_id?;
@@ -142,6 +129,7 @@ async fn official_title(
                     episode.season_number,
                     episode.episode_number,
                     &raw,
+                    language,
                 ),
                 poster(&series.images),
             ))
@@ -166,7 +154,7 @@ pub(super) async fn describe(
     include_artwork: bool,
     language: &str,
 ) -> String {
-    let metadata = official_title(client, source, event).await;
+    let metadata = official_title(client, source, event, language).await;
     let mut description: String = metadata
         .as_ref()
         .map(|(title, _)| title.as_str())
@@ -241,7 +229,7 @@ fn insert_edition(description: &mut String, edition: &str, language: &str) {
     );
 }
 
-fn localize_fields(description: &str, language: &str) -> String {
+pub(super) fn localize_fields(description: &str, language: &str) -> String {
     description
         .lines()
         .map(|line| {

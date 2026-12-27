@@ -117,6 +117,7 @@ pub(super) async fn enrich(
     client: &ArrClient<'_>,
     items: &mut Vec<Value>,
     evidence: &Evidence,
+    overall: tokio::time::Instant,
 ) -> usize {
     if evidence.is_empty() {
         return 0;
@@ -124,8 +125,12 @@ pub(super) async fn enrich(
     let mut verified = 0;
     // Keep an overall budget: a slow provider must not delay Discovery for
     // twelve consecutive request timeouts.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let limit = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = overall.min(limit);
     for index in detail_indices(items, 12) {
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
         let item = &mut items[index];
         let (Some(kind), Some(id)) = (item["mediaType"].as_str(), item["id"].as_u64()) else {
             continue;
@@ -144,9 +149,6 @@ pub(super) async fn enrich(
             if apply_details(item, &detail) {
                 verified += 1;
             }
-        }
-        if tokio::time::Instant::now() >= deadline {
-            break;
         }
     }
     items.retain(|item| item["discoveryExcluded"] != true);

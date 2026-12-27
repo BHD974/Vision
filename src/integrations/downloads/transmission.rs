@@ -70,7 +70,7 @@ struct ResultList {
 
 #[derive(Serialize)]
 pub(crate) struct Torrent {
-    hash: Option<String>,
+    pub(super) hash: Option<String>,
     name: String,
     state: &'static str,
     progress: f64,

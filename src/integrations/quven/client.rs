@@ -36,7 +36,7 @@ impl QuvenClient {
         digest.update(settings.url.as_bytes());
         digest.update([0]);
         digest.update(settings.api_key.as_bytes());
-        let scope = format!("{:x}", digest.finalize());
+        let scope = crate::security::crypto::lower_hex(&digest.finalize());
         Ok(Self {
             scope,
             http: safe_client_with_policy(&settings.url, policy).await?,
@@ -57,6 +57,15 @@ impl QuvenClient {
         path: &str,
         cache: &QuvenCache,
     ) -> Result<T, ApiError> {
+        self.read_observed(path, cache).await.map(|(data, _)| data)
+    }
+
+    /// Reports local validation age and whether a provider request was needed.
+    pub(super) async fn read_observed<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        cache: &QuvenCache,
+    ) -> Result<(T, Value), ApiError> {
         let key = format!("{}:{path}", self.scope);
         let generation = cache.generation().await;
         let previous = cache.lookup(&key).await;
@@ -64,7 +73,17 @@ impl QuvenClient {
             .as_ref()
             .filter(|entry| Instant::now() < entry.fresh_until)
         {
-            return deserialize(entry.body.clone());
+            if cache.generation().await != generation {
+                return Err(error(StatusCode::CONFLICT, "Configuration Quven modifiée"));
+            }
+            return Ok((
+                deserialize(entry.body.clone())?,
+                json!({
+                    "source":"freshCache","providerRequests":0,
+                    "checkedAgeSeconds":entry.checked_at.elapsed().as_secs(),
+                    "maxAgeSeconds":entry.fresh_until.duration_since(entry.checked_at).as_secs()
+                }),
+            ));
         }
         cache.reserve(generation).await?;
         let (body, etag) = self
@@ -76,7 +95,14 @@ impl QuvenClient {
         let result = deserialize(body.clone())?;
         let ttl = ttl_for(path, &body);
         cache.store(key, body, etag, ttl, generation).await;
-        Ok(result)
+        if cache.generation().await != generation {
+            return Err(error(StatusCode::CONFLICT, "Configuration Quven modifiée"));
+        }
+        Ok((
+            result,
+            json!({"source":"providerChecked","providerRequests":1,
+                "checkedAgeSeconds":0,"maxAgeSeconds":ttl.as_secs()}),
+        ))
     }
 
     async fn request(
@@ -314,15 +340,20 @@ mod tests {
             .unwrap();
         let cache = QuvenCache::default();
         let path = "/api/integration/v1/statistics";
-        let value: serde_json::Value = client.read_cached(path, &cache).await.unwrap();
+        let (value, proof): (Value, Value) = client.read_observed(path, &cache).await.unwrap();
         assert_eq!(value["movieCount"], 12);
-        let again: serde_json::Value = client.read_cached(path, &cache).await.unwrap();
+        assert_eq!(proof["source"], "providerChecked");
+        assert_eq!(proof["providerRequests"], 1);
+        let (again, proof): (Value, Value) = client.read_observed(path, &cache).await.unwrap();
         assert_eq!(again, value);
+        assert_eq!(proof["source"], "freshCache");
+        assert_eq!(proof["providerRequests"], 0);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         let cache_key = format!("{}:{path}", client.scope);
         cache.expire_for_test(&cache_key).await;
-        let refreshed: serde_json::Value = client.read_cached(path, &cache).await.unwrap();
+        let (refreshed, proof): (Value, Value) = client.read_observed(path, &cache).await.unwrap();
         assert_eq!(refreshed, value);
+        assert_eq!(proof["source"], "providerChecked");
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         let other = RadarrSettings {
             api_key: "different_key".into(),
