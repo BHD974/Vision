@@ -20,6 +20,9 @@ fn approved(kind: ProposalKind) -> Proposal {
         id: "test".into(),
         origin: "assistant".into(),
         input: ProposalInput {
+            seasons: None,
+            constraints: None,
+            release: None,
             kind,
             title: "Example".into(),
             justification: "Review".into(),
@@ -32,6 +35,8 @@ fn approved(kind: ProposalKind) -> Proposal {
         decided_at: Some(12),
         execution_attempted_at: None,
         execution_request_id: None,
+        release_attempt: None,
+        portainer_record: None,
     }
 }
 
@@ -247,5 +252,49 @@ fn arr_execution_receipt_requires_positive_local_id_and_exact_external_identity(
         receipt["id"] = json!(7);
         receipt[field] = json!(1);
         assert!(!matches_identity(kind, &t, &receipt));
+    }
+}
+
+#[test]
+fn arr_review_rechecks_origin_and_reservation_after_catalog_reads() {
+    use super::super::origin_tests::settings;
+
+    let mut original = approved(ProposalKind::FilmAdd);
+    original.expires_at = u64::MAX;
+    original.origin = "key-1".into();
+    let target = original.input.target.as_ref().unwrap();
+    let active = settings(true, false, vec!["propose"]);
+    let revoked = settings(true, true, vec!["propose"]);
+    let mut records = vec![original.clone()];
+    assert!(ensure_current(&records, &active, &original, target).is_ok());
+    assert!(ensure_current(&records, &revoked, &original, target).is_err());
+    records[0].execution_attempted_at = Some(15);
+    assert!(ensure_current(&records, &active, &original, target).is_err());
+    records[0].id = "independent".into();
+    records.push(original.clone());
+    assert!(ensure_current(&records, &active, &original, target).is_err());
+}
+
+#[test]
+fn lidarr_is_manual_and_portainer_is_read_only() {
+    for (kind, media, source) in [
+        (ProposalKind::LidarrArtist, "artist", "lidarr"),
+        (ProposalKind::PortainerRestart, "container", "portainer"),
+    ] {
+        let mut item = approved(kind);
+        item.input.target = Some(ProposalTarget {
+            media_type: media.into(),
+            source: source.into(),
+            external_id: 42,
+        });
+        let step = if kind == ProposalKind::PortainerRestart {
+            "portainer_read_only"
+        } else {
+            "review_only_no_dispatch"
+        };
+        assert_eq!(next_step(&item, 15), step);
+        assert!(arr_review_target(&item, 15).is_none());
+        assert!(item.execution_target(15).is_none());
+        assert_eq!(execution_state(&item)["executionAllowed"], false);
     }
 }

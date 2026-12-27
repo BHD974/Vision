@@ -144,6 +144,10 @@ pub(super) async fn run() {
         tdarr_cache: crate::tdarr::cache::StatisticsCache::default(),
         quven_cache: crate::quven::cache::QuvenCache::default(),
         quality_lock: tokio::sync::Mutex::new(()),
+        dsm_capacity_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        unraid_save_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        truenas_save_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        nas_monitor_lock: tokio::sync::Mutex::new(()),
         movie_candidate_cache: tokio::sync::Mutex::new(None),
         series_candidate_cache: tokio::sync::Mutex::new(None),
         special_hotfolder: RwLock::new(special_hotfolder),
@@ -163,8 +167,15 @@ pub(super) async fn run() {
         ),
         trusted_proxy,
     });
+    #[cfg(target_os = "linux")]
+    if env::var("VISION_RECOVERY_ENABLED").as_deref() == Ok("1") {
+        config.gateway.recovery.enable();
+    }
+    tokio::spawn(plex::global::collector::start(config.clone()));
     tokio::spawn(plex::collect(config.clone()));
+    tokio::spawn(crate::gateway::collect_personal_history(config.clone()));
     tokio::spawn(monitoring::collect(config.clone()));
+    tokio::spawn(crate::downloads::nas_monitor::collect(config.clone()));
     tokio::spawn(gotify::collect(config.clone()));
     tokio::spawn(crate::app::diagnostics::portainer::alerts::collect(
         config.clone(),

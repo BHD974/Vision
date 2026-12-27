@@ -33,12 +33,14 @@ async fn throttle(gate: &Mutex<Option<Instant>>) -> Result<(), ApiError> {
 }
 
 fn linked_artist(body: &Value) -> Option<String> {
-    let ids: HashSet<_> = body
-        .get("relations")?
-        .as_array()?
-        .iter()
-        .filter_map(|relation| normalized_id(relation.pointer("/artist/id")?.as_str()?))
-        .collect();
+    let mut ids = HashSet::new();
+    for relation in body["relations"].as_array()? {
+        if relation["ended"] == true || relation.get("artist").is_none() {
+            continue;
+        }
+        let id = normalized_id(relation["artist"]["id"].as_str()?)?;
+        ids.insert(id);
+    }
     if ids.len() == 1 {
         ids.into_iter().next()
     } else {
@@ -102,7 +104,15 @@ pub(super) async fn resolve_deezer(
     }
     let body: Value = serde_json::from_slice(&bytes)
         .map_err(|_| error(StatusCode::BAD_GATEWAY, "Données MusicBrainz invalides"))?;
-    Ok(linked_artist(&body))
+    Ok(artist_for_resource(&body, &resource))
+}
+
+fn artist_for_resource(body: &Value, resource: &str) -> Option<String> {
+    let returned = body["resource"].as_str()?.trim_end_matches('/');
+    if returned != resource {
+        return None;
+    }
+    linked_artist(body)
 }
 
 #[cfg(test)]
@@ -123,5 +133,22 @@ mod tests {
         )
         .is_none());
         assert!(linked_artist(&json!({"relations":[{"release":{"id":id}}]})).is_none());
+    }
+
+    #[test]
+    fn only_current_links_for_the_requested_resource_are_evidence() {
+        let id = "12345678-1234-1234-1234-123456789abc";
+        let url = "https://www.deezer.com/artist/7";
+        let mut body = json!({"resource":url,"relations":[
+            {"artist":{"id":id}},{"artist":{"id":id}}
+        ]});
+        assert_eq!(artist_for_resource(&body, url).as_deref(), Some(id));
+        assert!(artist_for_resource(&body, "https://www.deezer.com/artist/8").is_none());
+        body["relations"][1]["artist"]["id"] = json!("invalid");
+        assert!(artist_for_resource(&body, url).is_none());
+        body["relations"][1]["ended"] = json!(true);
+        assert_eq!(artist_for_resource(&body, url).as_deref(), Some(id));
+        body["relations"][0]["ended"] = json!(true);
+        assert!(artist_for_resource(&body, url).is_none());
     }
 }

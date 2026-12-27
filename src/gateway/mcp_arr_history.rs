@@ -5,7 +5,9 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 #[path = "mcp_arr_history_date.rs"]
-mod dates;
+pub(super) mod dates;
+#[path = "history_transfer.rs"]
+mod transfer;
 use dates::local_date;
 
 const ERRORS: ReadErrors = ReadErrors {
@@ -46,7 +48,11 @@ pub(super) struct Args {
     page: u64,
     #[serde(default = "single_page")]
     pages: u64,
+    movie_id: Option<u64>,
+    series_id: Option<u64>,
+    episode_id: Option<u64>,
     kind: Option<String>,
+    transfer_ref: Option<String>,
     after: Option<String>,
     before: Option<String>,
     #[serde(default)]
@@ -61,6 +67,13 @@ fn single_page() -> u64 {
 
 pub(super) fn parse(value: Value) -> Option<Args> {
     let args: Args = serde_json::from_value(value).ok()?;
+    match (args.source, args.movie_id, args.series_id, args.episode_id) {
+        (_, None, None, None) => {}
+        (Source::Radarr, Some(movie), None, None) if movie > 0 => {}
+        (Source::Sonarr, None, Some(series), Some(episode)) if series > 0 && episode > 0 => {}
+        _ => return None,
+    }
+    transfer::validate(&args)?;
     let days_valid = [args.after.as_deref(), args.before.as_deref()]
         .into_iter()
         .flatten()
@@ -111,11 +124,9 @@ fn valid_day(value: &str) -> bool {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Page {
-    records: Vec<Event>,
-}
+#[path = "arr_history_page.rs"]
+mod pagination;
+use pagination::Page;
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Event {
@@ -250,6 +261,14 @@ fn summarize(source: Source, rows: &[Event], args: &Args, complete: bool) -> (Ve
         };
         let kind = classify(source, row, &prior, complete);
         prior.push(row.clone());
+        if args.movie_id.is_some() && args.movie_id != row.movie_id {
+            continue;
+        }
+        if args.series_id.is_some()
+            && (args.series_id != row.series_id || args.episode_id != row.episode_id)
+        {
+            continue;
+        }
         if args.kind.as_deref().is_some_and(|wanted| wanted != kind) {
             continue;
         }
@@ -292,6 +311,7 @@ pub(super) async fn read_history(c: Shared, args: Args) -> Value {
         let mut last_id = None;
         let mut pages = 0;
         let mut next = Some(args.page);
+        let mut total = None;
         let mut complete = false;
         for n in args.page..args.page.saturating_add(args.pages).min(200_001) {
             let page: Page = client
@@ -315,10 +335,7 @@ pub(super) async fn read_history(c: Shared, args: Args) -> Value {
                 )
                 .await
                 .ok()?;
-            if page.records.len() > PAGE_SIZE {
-                return None;
-            }
-            let short = page.records.len() < PAGE_SIZE;
+            let short = page.end(n, &mut total)?;
             for row in page.records {
                 if row.id == 0 || last_id.is_some_and(|id| row.id >= id) {
                     return None;
@@ -329,11 +346,31 @@ pub(super) async fn read_history(c: Shared, args: Args) -> Value {
             pages += 1;
             next = (!short && n < 200_000).then_some(n + 1);
             if short {
-                complete = true;
+                complete = total.is_some();
                 break;
             }
         }
-        let (items, matched) = summarize(args.source, &rows, &args, complete);
+        let (mut items, _) = summarize(args.source, &rows, &args, complete);
+        let events: std::collections::HashMap<_, _> = rows.iter().map(|e| (e.id, e)).collect();
+        for item in &mut items {
+            let Some(event) = item["eventId"].as_u64().and_then(|id| events.get(&id)) else {
+                continue;
+            };
+            let Some(id) = event.download_id.as_deref() else {
+                continue;
+            };
+            let (movie, episode) = match args.source {
+                Source::Radarr => (event.movie_id, None),
+                Source::Sonarr => (None, event.series_id.zip(event.episode_id)),
+                Source::Lidarr => continue,
+            };
+            let key = crate::manual_grab::transfer_ref(&settings.url, id, movie, episode);
+            item["transferRef"] = json!(key);
+        }
+        if let Some(key) = args.transfer_ref.as_deref() {
+            items.retain(|row| row["transferRef"].as_str() == Some(key));
+        }
+        let matched = items.len();
         Some(json!({"source":name,"readOnly":true,"configured":true,
             "availability":"partial","items":items,"pagesRead":pages,"nextPage":next,
             "matchedEventsInScannedPages":matched,"filterScope":"scannedSourcePages",

@@ -1,6 +1,6 @@
 use super::{HistoryEvent, Source, ERRORS};
 use crate::arr_client::ArrClient;
-use serde::Deserialize;
+use serde_json::Value;
 
 /// Classification based on entity-scoped import and deletion history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,29 +37,36 @@ pub(super) enum SeriesType {
     Standard,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SonarrSeries {
-    id: u64,
-    series_type: String,
+/// Classifies notification categories independently of Sonarr's search mode.
+pub(super) fn notification_series_type(raw: &Value) -> Option<SeriesType> {
+    let animated = raw["genres"].as_array().is_some_and(|genres| {
+        genres.iter().filter_map(Value::as_str).any(|genre| {
+            let genre = genre.trim();
+            genre.eq_ignore_ascii_case("anime") || genre.eq_ignore_ascii_case("animation")
+        })
+    });
+    if animated {
+        return Some(SeriesType::Anime);
+    }
+    match raw["seriesType"].as_str() {
+        Some("anime") => Some(SeriesType::Anime),
+        Some("standard" | "daily") => Some(SeriesType::Standard),
+        _ => None,
+    }
 }
 
 pub(super) async fn series_type(
     client: &ArrClient<'_>,
     id: u64,
 ) -> Result<Option<SeriesType>, &'static str> {
-    let series: SonarrSeries = client
+    let series: Value = client
         .get_json(&format!("/api/v3/series/{id}"), ERRORS)
         .await
         .map_err(|_| "Sonarr series unavailable")?;
-    if series.id != id {
+    if series["id"].as_u64() != Some(id) {
         return Ok(None);
     }
-    Ok(match series.series_type.as_str() {
-        "anime" => Some(SeriesType::Anime),
-        "standard" | "daily" => Some(SeriesType::Standard),
-        _ => None,
-    })
+    Ok(notification_series_type(&series))
 }
 
 pub(super) fn classify(
@@ -198,4 +205,27 @@ pub(super) fn message_title(kind: &str) -> &'static str {
         "anime_episode_upgrade" => "Vision · Épisode anime amélioré",
         _ => "Vision · Média importé",
     }
+}
+
+#[test]
+fn animation_genres_take_priority_over_search_mode() {
+    use serde_json::json;
+
+    for genre in ["Anime", "Animation", " ANIME ", "animation"] {
+        let series = json!({"seriesType":"standard","genres":["Drama",genre]});
+        assert_eq!(notification_series_type(&series), Some(SeriesType::Anime));
+    }
+    let series = json!({"seriesType":"standard","genres":["Drama","Animated discussion"]});
+    assert_eq!(
+        notification_series_type(&series),
+        Some(SeriesType::Standard)
+    );
+    assert_eq!(
+        notification_series_type(&json!({"seriesType":"anime"})),
+        Some(SeriesType::Anime)
+    );
+    assert_eq!(
+        notification_series_type(&json!({"seriesType":"unknown"})),
+        None
+    );
 }

@@ -1,7 +1,22 @@
 //! Read-only canonical ID comparison, without extrapolating global collection completeness.
+use super::catalog_index::{Evidence, Index};
 use super::*;
 use serde::Deserialize;
 use std::collections::HashSet;
+use tokio::time::{timeout_at, Duration, Instant};
+
+const BUDGET: Duration = Duration::from_secs(12);
+
+impl CompareArgs {
+    fn needs(&self, kind: &str) -> bool {
+        self.items.iter().any(|entry| {
+            matches!(
+                (entry.media_type, kind),
+                (Kind::Movie, "movie") | (Kind::Series, "show")
+            )
+        })
+    }
+}
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -57,24 +72,23 @@ pub(super) fn parse(value: Value) -> Option<CompareArgs> {
     Some(args)
 }
 
-fn project(args: &CompareArgs, radarr: Option<&Value>, sonarr: Option<&Value>) -> Value {
-    let movies = radarr.and_then(|catalog| catalog["movies"].as_array());
-    let series = sonarr.and_then(|catalog| catalog["series"].as_array());
+pub(super) fn project(args: &CompareArgs, radarr: Option<&Value>, sonarr: Option<&Value>) -> Value {
+    let ids = args.items.iter().map(|item| item.external_id);
+    let movies = Index::new(radarr, "movies", "tmdbId", ids.clone());
+    let series = Index::new(sonarr, "series", "tvdbId", ids);
     let mut results = Vec::new();
     for entry in &args.items {
-        let (source, id_type, list) = match entry.media_type {
-            Kind::Movie => ("radarr", "tmdbId", movies),
-            Kind::Series => ("sonarr", "tvdbId", series),
+        let (source, index) = match entry.media_type {
+            Kind::Movie => ("radarr", &movies),
+            Kind::Series => ("sonarr", &series),
         };
-        let matching = list.and_then(|list| {
-            list.iter()
-                .find(|item| item[id_type].as_u64() == Some(entry.external_id))
-        });
-        let (status, title) = match (list, matching, entry.media_type) {
-            (None, _, _) => ("sourceUnavailable", None),
-            (Some(_), None, Kind::Movie) => ("notTrackedInRadarr", None),
-            (Some(_), None, Kind::Series) => ("notTrackedInSonarr", None),
-            (_, Some(item), Kind::Movie) => (
+        let (status, title) = match (index.get(entry.external_id), entry.media_type) {
+            (Evidence::Unavailable, _) => ("sourceUnavailable", None),
+            (Evidence::Ambiguous, _) => ("ambiguousExternalId", None),
+            (Evidence::Incomplete, _) => ("identityCoverageIncomplete", None),
+            (Evidence::Missing, Kind::Movie) => ("notTrackedInRadarr", None),
+            (Evidence::Missing, Kind::Series) => ("notTrackedInSonarr", None),
+            (Evidence::Unique(item), Kind::Movie) => (
                 match item["hasFile"].as_bool() {
                     Some(true) => "filePresentInRadarr",
                     Some(false) => "trackedWithoutFileInRadarr",
@@ -82,7 +96,7 @@ fn project(args: &CompareArgs, radarr: Option<&Value>, sonarr: Option<&Value>) -
                 },
                 item["title"].as_str(),
             ),
-            (_, Some(item), Kind::Series) => ("trackedInSonarr", item["title"].as_str()),
+            (Evidence::Unique(item), Kind::Series) => ("trackedInSonarr", item["title"].as_str()),
         };
         results.push(json!({
             "mediaType":match entry.media_type {Kind::Movie=>"movie",Kind::Series=>"series"},
@@ -95,22 +109,23 @@ fn project(args: &CompareArgs, radarr: Option<&Value>, sonarr: Option<&Value>) -
             "idVerifiedByVision":false
         }));
     }
+    let availability = match (movies.coverage(), series.coverage()) {
+        ("confirmed", "confirmed") => "confirmed",
+        ("unavailable", "unavailable") => "unavailable",
+        _ => "partial",
+    };
     json!({
-        "readOnly":true,
-        "availability":if movies.is_some() && series.is_some() {"confirmed"} else if movies.is_some() || series.is_some() {"partial"} else {"unavailable"},
-        "results":results,
-        "catalogCoverage":{
-            "radarr":if movies.is_some() {"confirmed"} else {"unavailable"},
-            "sonarr":if series.is_some() {"confirmed"} else {"unavailable"}
-        },
+        "readOnly":true,"availability":availability,"results":results,
+        "catalogCoverage":{"radarr":movies.coverage(),"sonarr":series.coverage()},
         "caveat":"Only Radarr and Sonarr catalogues were checked; results do not prove absence from Plex, Jellyfin or Quven. Caller-supplied external IDs are not independently validated.",
         "globalLibraryCompleteness":false
     })
 }
 
 // Positive matches only: a bounded inventory sample cannot establish absence.
-async fn plex_matches(c: Shared, args: &CompareArgs) -> Value {
-    let Ok(Json(overview)) = crate::plex::overview(State(c.clone())).await else {
+async fn plex_matches(c: Shared, args: &CompareArgs, deadline: Instant) -> Value {
+    let read = crate::plex::overview(State(c.clone()));
+    let Ok(Ok(Json(overview))) = timeout_at(deadline, read).await else {
         return json!({"availability":"unavailable","matches":[]});
     };
     let Some(libraries) = overview["libraries"].as_array() else {
@@ -118,26 +133,27 @@ async fn plex_matches(c: Shared, args: &CompareArgs) -> Value {
     };
     let mut matches = Vec::new();
     let mut pages = 0;
+    let mut completed = 0;
     for library in libraries.iter().skip(args.library_offset).take(8) {
-        if pages >= 8 {
+        if Instant::now() >= deadline {
             break;
         }
         let Some(kind) = library["type"].as_str() else {
             continue;
         };
-        if !matches!(kind, "movie" | "show") {
+        if !args.needs(kind) {
             continue;
         }
         let Some(id) = library["id"].as_str().and_then(|id| id.parse::<u64>().ok()) else {
             continue;
         };
         pages += 1;
-        let Ok(Json(page)) =
-            crate::plex::library_inventory(State(c.clone()), Path((id, args.page * 50))).await
-        else {
+        let read = crate::plex::library_inventory(State(c.clone()), Path((id, args.page * 50)));
+        let Ok(Ok(Json(page))) = timeout_at(deadline, read).await else {
             continue;
         };
         if let Some(items) = page["items"].as_array() {
+            completed += 1;
             for entry in &args.items {
                 let (media_type, prefix) = match entry.media_type {
                     Kind::Movie => ("movie", "tmdb"),
@@ -157,11 +173,13 @@ async fn plex_matches(c: Shared, args: &CompareArgs) -> Value {
         }
     }
     json!({"availability":"partial","matches":matches,"pagesAttempted":pages,
+        "pagesCompleted":completed,"deadlineReached":Instant::now() >= deadline,
         "coverage":"selectedPageOfUpToEightLibraries","page":args.page,"libraryOffset":args.library_offset,"absenceEstablished":false})
 }
 
-async fn quven_matches(c: Shared, args: &CompareArgs) -> Value {
-    let Ok(Json(libraries)) = crate::quven::libraries(State(c.clone())).await else {
+async fn quven_matches(c: Shared, args: &CompareArgs, deadline: Instant) -> Value {
+    let read = crate::quven::libraries(State(c.clone()));
+    let Ok(Ok(Json(libraries))) = timeout_at(deadline, read).await else {
         return json!({"availability":"unavailable","matches":[]});
     };
     let Ok(libraries) = serde_json::to_value(libraries) else {
@@ -169,6 +187,7 @@ async fn quven_matches(c: Shared, args: &CompareArgs) -> Value {
     };
     let mut matches = Vec::new();
     let mut pages = 0;
+    let mut completed = 0;
     for library in libraries["items"]
         .as_array()
         .into_iter()
@@ -180,18 +199,24 @@ async fn quven_matches(c: Shared, args: &CompareArgs) -> Value {
             continue;
         };
         for (kind, field, prefix) in [("movie", "tmdbId", "tmdb"), ("show", "tvdbId", "tvdb")] {
+            if !args.needs(kind) || Instant::now() >= deadline {
+                continue;
+            }
             pages += 1;
-            let Ok(Json(page)) = crate::quven::inventory::list(
+            let read = crate::quven::inventory::list(
                 State(c.clone()),
                 Path((id.to_owned(), kind.to_owned(), args.page + 1)),
-            )
-            .await
-            else {
+            );
+            let Ok(Ok(Json(page))) = timeout_at(deadline, read).await else {
                 continue;
             };
             let Ok(page) = serde_json::to_value(page) else {
                 continue;
             };
+            let Some(items) = page["items"].as_array() else {
+                continue;
+            };
+            completed += 1;
             for entry in &args.items {
                 if !matches!(
                     (entry.media_type, kind),
@@ -199,11 +224,10 @@ async fn quven_matches(c: Shared, args: &CompareArgs) -> Value {
                 ) {
                     continue;
                 }
-                if page["items"].as_array().is_some_and(|items| {
-                    items
-                        .iter()
-                        .any(|item| item[field].as_u64() == Some(entry.external_id))
-                }) {
+                if items
+                    .iter()
+                    .any(|item| item[field].as_u64() == Some(entry.external_id))
+                {
                     matches.push(json!({"externalId":entry.external_id,"idSystem":prefix,
                         "libraryId":id,"status":"listedInQuven"}));
                 }
@@ -211,6 +235,7 @@ async fn quven_matches(c: Shared, args: &CompareArgs) -> Value {
         }
     }
     json!({"availability":"partial","matches":matches,"pagesAttempted":pages,
+        "pagesCompleted":completed,"deadlineReached":Instant::now() >= deadline,
         "coverage":"selectedPagePerKindOfUpToEightLibraries","page":args.page,"libraryOffset":args.library_offset,"absenceEstablished":false})
 }
 
@@ -242,27 +267,15 @@ async fn jellyfin_matches(c: Shared, args: &CompareArgs) -> Value {
 }
 
 pub(super) async fn catalog_compare(c: Shared, args: CompareArgs) -> Value {
+    let deadline = Instant::now() + BUDGET;
+    let radarr = crate::radarr_catalog::search_catalog(c.clone(), false);
+    let sonarr = crate::sonarr_catalog::search_catalog(c.clone());
     let (radarr, sonarr, plex, quven, jellyfin) = tokio::join!(
-        tokio::time::timeout(
-            std::time::Duration::from_secs(12),
-            crate::radarr_catalog::radarr_movies(State(c.clone()))
-        ),
-        tokio::time::timeout(
-            std::time::Duration::from_secs(12),
-            crate::sonarr_catalog::sonarr_series(State(c.clone()))
-        ),
-        tokio::time::timeout(
-            std::time::Duration::from_secs(12),
-            plex_matches(c.clone(), &args)
-        ),
-        tokio::time::timeout(
-            std::time::Duration::from_secs(12),
-            quven_matches(c.clone(), &args)
-        ),
-        tokio::time::timeout(
-            std::time::Duration::from_secs(12),
-            jellyfin_matches(c, &args)
-        )
+        timeout_at(deadline, radarr),
+        timeout_at(deadline, sonarr),
+        plex_matches(c.clone(), &args, deadline),
+        quven_matches(c.clone(), &args, deadline),
+        timeout_at(deadline, jellyfin_matches(c, &args))
     );
     let radarr = match radarr {
         Ok(Ok(Json(value))) => Some(value),
@@ -273,8 +286,8 @@ pub(super) async fn catalog_compare(c: Shared, args: CompareArgs) -> Value {
         _ => None,
     };
     let mut result = project(&args, radarr.as_ref(), sonarr.as_ref());
-    result["plex"] = plex.unwrap_or_else(|_| json!({"availability":"unavailable","matches":[]}));
-    result["quven"] = quven.unwrap_or_else(|_| json!({"availability":"unavailable","matches":[]}));
+    result["plex"] = plex;
+    result["quven"] = quven;
     result["jellyfin"] =
         jellyfin.unwrap_or_else(|_| json!({"availability":"unavailable","matches":[]}));
     result["caveat"] = json!("Radarr and Sonarr catalogues plus bounded media server samples were checked. No global absence is established. Caller-supplied IDs are not independently validated.");
@@ -289,6 +302,9 @@ mod tests {
     fn pagination_is_bounded_and_defaults_to_first_page() {
         let items = json!([{"mediaType":"movie","title":"Example","externalId":12}]);
         let args = parse(json!({"items":items})).unwrap();
+        assert!(args.needs("movie"));
+        assert!(!args.needs("show"));
+        assert!(!args.needs("episode"));
         assert_eq!(args.page, 0);
         assert_eq!(args.library_offset, 0);
         assert!(parse(json!({"items":items,"page":499,"library_offset":8})).is_some());

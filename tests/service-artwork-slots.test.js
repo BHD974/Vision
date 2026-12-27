@@ -71,7 +71,7 @@ test('enabled service logos have explicit public routes and bundled source files
   const bytes=fs.readFileSync(path.resolve(__dirname,'../src/service-logos/'+name+'.png'));
   assert.ok(bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')),'valid PNG for '+name);
  }
- assert.equal([...html.matchAll(/<img[^>]*src="\/service-logos\/[^>]+>/g)].length,26);
+ assert.equal([...html.matchAll(/<img[^>]*src="\/service-logos\/[^>]+>/g)].length,29);
  assert.doesNotMatch(html,/data-src="\/service-logos\//);
  for(const name of ['seerr','gotify','lidarr']){
   assert.ok(app.includes('get(service_logo_'+name+')'));
@@ -83,5 +83,14 @@ test('configuration headings display bundled service logos',()=>{
  const html=read('src/dashboard.html');
  for(const [id,file] of [["vision","radarr"],["sonarr","sonarr"],["prowlarr","prowlarr"],["plex","plex"],["quven","quven"],["tdarr","tdarr"],["gotify","gotify"],["rdt","rdtclient"],["seerr","seerr"],["lidarr","lidarr"],["whisparr","whisparr"]]){
   assert.ok(html.includes('<h3 id="'+id+'-settings-title"><img class="settings-service-logo" src="/service-logos/'+file+'.png"'));
+ }
+});
+
+test('NAS integration headings use the three supplied local PNG logos',()=>{
+ const html=read('src/dashboard.html');
+ for(const [id,file] of [['dsm','synology'],['truenas','truenas'],['unraid','unraid']]){
+  assert.ok(html.includes('<h3 id="nas-'+id+'-title"><img class="settings-service-logo" src="/service-logos/'+file+'.png" alt="" width="40" height="40"><span>'));
+  const bytes=fs.readFileSync(path.resolve(__dirname,'../src/service-logos/'+file+'.png'));
+  assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
  }
 });

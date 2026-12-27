@@ -12,10 +12,9 @@ const RETENTION: u64 = 30 * 86400;
 const MAX_COUNT: u64 = 1_000_000;
 
 pub(super) fn fingerprint(source: &str, settings: &RadarrSettings) -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(format!("{source}:{}", settings.url).as_bytes())
-    )
+    crate::security::crypto::lower_hex(&Sha256::digest(
+        format!("{source}:{}", settings.url).as_bytes(),
+    ))
 }
 
 async fn count(c: &Shared, settings: &RadarrSettings) -> Option<u64> {

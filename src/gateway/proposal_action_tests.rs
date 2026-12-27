@@ -57,7 +57,21 @@ fn portainer_restart_requires_a_typed_target_but_never_executes() {
         external_id: 7,
         source: "portainer".into(),
     });
+    assert!(typed.clone().normalize().is_none());
+    for invalid_id in [
+        "a".repeat(63),
+        "a".repeat(65),
+        "A".repeat(64),
+        "g".repeat(64),
+    ] {
+        typed.target.as_mut().unwrap().media_type = format!("container:{invalid_id}");
+        assert!(typed.clone().normalize().is_none());
+    }
+    typed.target.as_mut().unwrap().media_type = format!("container:{}", "a".repeat(64));
     assert!(typed.clone().normalize().is_some());
+    typed.target.as_mut().unwrap().external_id = 0;
+    assert!(typed.clone().normalize().is_none());
+    typed.target.as_mut().unwrap().external_id = 7;
     typed.target.as_mut().unwrap().source = "tmdb".into();
     assert!(typed.normalize().is_none());
 }

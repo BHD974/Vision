@@ -1,9 +1,13 @@
 #[path = "gotify/poller.rs"]
 mod poller;
-pub(crate) use poller::{collect, delivery_status};
+pub(crate) use poller::{collect, delivery_status, gateway_delivery};
 
 #[path = "gotify/preferences.rs"]
 mod preferences;
+
+#[path = "gotify/categories.rs"]
+mod categories;
+pub(crate) use categories::{category_status, save_categories};
 pub(crate) use preferences::{save as save_preferences, status as preferences_status};
 
 #[path = "gotify/plex_scan.rs"]
@@ -135,10 +139,13 @@ pub(crate) async fn save(
     Ok(Json(json!({"saved":true,"tokenVerified":false})))
 }
 
+#[path = "gotify/artwork.rs"]
+mod artwork;
+
 #[derive(Serialize)]
 struct GotifyMessage<'a> {
     title: &'a str,
-    message: &'a str,
+    message: std::borrow::Cow<'a, str>,
     priority: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
     extras: Option<Value>,
@@ -147,7 +154,7 @@ struct GotifyMessage<'a> {
 fn message_payload<'a>(title: &'a str, message: &'a str, priority: u8) -> GotifyMessage<'a> {
     GotifyMessage {
         title,
-        message,
+        message: artwork::render(message),
         priority,
         extras: (message.contains("![Affiche](https://") || message.contains("\n\nㅤ\n\n"))
             .then(|| json!({"client::display": {"contentType": "text/markdown"}})),

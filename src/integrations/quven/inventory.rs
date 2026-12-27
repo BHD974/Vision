@@ -6,6 +6,7 @@ use axum::{
     Json,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
 const PAGE_SIZE: u64 = 100;
 const MAX_PAGE: u64 = 500;
@@ -67,11 +68,18 @@ fn valid_filter(library: &str, kind: &str, page: u64) -> bool {
 fn validate_page(result: &InventoryPage, page: u64, kind: &str) -> Result<(), ApiError> {
     let expected = expected_kind(kind)
         .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Type de média Quven invalide"))?;
+    let offset = (page - 1) * PAGE_SIZE;
+    let expected_rows = result.total_count.saturating_sub(offset).min(PAGE_SIZE);
+    let mut ids = std::collections::HashSet::new();
     if result.page != page
         || result.page_size != PAGE_SIZE
-        || result.items.len() > PAGE_SIZE as usize
-        || result.items.iter().any(|item| item.kind != expected)
-        || result.total_count < (page - 1) * PAGE_SIZE + result.items.len() as u64
+        || result.total_count < offset
+        || result.items.len() as u64 != expected_rows
+        || result.items.iter().any(|item| {
+            item.kind != expected
+                || item.media_id.trim().is_empty()
+                || !ids.insert(item.media_id.as_str())
+        })
     {
         return Err(error(
             StatusCode::BAD_GATEWAY,
@@ -89,26 +97,130 @@ pub(crate) async fn list(
     State(c): State<Shared>,
     Path((library, kind, page)): Path<(String, String, u64)>,
 ) -> Result<Json<InventoryPage>, ApiError> {
-    if !valid_filter(&library, &kind, page) {
+    let (result, _) = read_page(&c, &library, &kind, page).await?;
+    Ok(Json(result))
+}
+
+async fn read_page(
+    c: &Shared,
+    library: &str,
+    kind: &str,
+    page: u64,
+) -> Result<(InventoryPage, Value), ApiError> {
+    if !valid_filter(library, kind, page) {
         return Err(error(StatusCode::BAD_REQUEST, "Pagination Quven invalide"));
     }
     let path = format!(
         "/api/integration/v1/items?libraryId={library}&kind={kind}&page={page}&pageSize={PAGE_SIZE}"
     );
-    let result: InventoryPage = connected(&c)
+    let (result, proof) = connected(c)
         .await?
-        .read_cached(&path, &c.quven_cache)
+        .read_observed(&path, &c.quven_cache)
         .await?;
-    validate_page(&result, page, &kind)?;
-    Ok(Json(result))
+    validate_page(&result, page, kind)?;
+    Ok((result, proof))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct GatewayArgs {
+    source: String,
+    library_id: Option<String>,
+    kind: Option<String>,
+    page: Option<u64>,
+}
+
+fn parse_gateway(input: Value) -> Option<GatewayArgs> {
+    let args: GatewayArgs = serde_json::from_value(input).ok()?;
+    if args.source != "quven" {
+        return None;
+    }
+    match (&args.library_id, &args.kind, args.page) {
+        (None, None, None) => Some(args),
+        (Some(library), Some(kind), page) if valid_filter(library, kind, page.unwrap_or(1)) => {
+            Some(args)
+        }
+        _ => None,
+    }
+}
+
+/// Describes the optional Quven catalogue mode of vision_libraries.
+pub(crate) fn gateway_schema() -> Value {
+    json!({"type":"object","additionalProperties":false,
+    "properties":{
+        "source":{"type":"string","enum":["quven"]},
+        "libraryId":{"type":"string","description":"Exact Quven library UUID"},
+        "kind":{"type":"string","enum":["movie","show","episode"]},
+        "page":{"type":"integer","minimum":1,"maximum":MAX_PAGE}
+    }})
+}
+
+/// Reads a Quven catalogue summary or bounded inventory page, never playback history.
+pub(crate) async fn gateway_read(c: &Shared, input: Value) -> Option<Value> {
+    let args = parse_gateway(input)?;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(12), async {
+        if let (Some(library), Some(kind)) = (args.library_id, args.kind) {
+            let page = args.page.unwrap_or(1);
+            let (data, proof) = read_page(c, &library, &kind, page).await?;
+            let more = page * PAGE_SIZE < data.total_count;
+            Ok(json!({
+                "availability":"partial","source":"quvenInventory","libraryId":library,
+                "kind":kind,"page":page,"pageSize":PAGE_SIZE,"totalCount":data.total_count,
+                "items":data.items,"nextPage":(more && page < MAX_PAGE).then_some(page+1),
+                "pageLimitReached":more && page == MAX_PAGE,
+                "freshness":proof,"readOnly":true,"snapshotComplete":false,
+                "paginationStable":false,"absenceProvesMissing":false
+            }))
+        } else {
+            let (data, proof): (super::LibraryList, Value) = connected(c)
+                .await?
+                .read_observed("/api/integration/v1/libraries", &c.quven_cache)
+                .await?;
+            Ok::<_, ApiError>(json!({
+                "availability":"confirmed","source":"quvenLibraries","libraries":data,
+                "freshness":proof,"readOnly":true,"absenceProvesMissing":false
+            }))
+        }
+    })
+    .await;
+    Some(match result {
+        Ok(Ok(value)) => value,
+        Ok(Err((code, _))) => json!({
+            "availability":"unavailable","source":"quven","readOnly":true,
+            "reason":if code == StatusCode::TOO_MANY_REQUESTS {"providerRateLimited"} else {"providerUnavailable"},
+            "absenceProvesMissing":false
+        }),
+        Err(_) => json!({"availability":"unavailable","source":"quven",
+            "reason":"providerTimeout","readOnly":true,"absenceProvesMissing":false}),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, to_value, Value};
+    use serde_json::to_value;
 
     const LIBRARY: &str = "12345678-1234-1234-1234-123456789abc";
+
+    #[test]
+    fn gateway_catalogue_arguments_are_strict() {
+        assert!(parse_gateway(json!({"source":"quven"})).is_some());
+        assert!(parse_gateway(json!({
+            "source":"quven","libraryId":LIBRARY,"kind":"movie","page":1
+        }))
+        .is_some());
+        for input in [
+            json!({"source":"quven","page":1}),
+            json!({"source":"quven","libraryId":LIBRARY}),
+            json!({"source":"quven","libraryId":LIBRARY,"kind":"movie","page":MAX_PAGE+1}),
+            json!({"source":"quven","profile":"other"}),
+            json!({"source":"quven","url":"https://example.invalid"}),
+            json!({"source":"quven","restart":true}),
+            json!({"source":"other"}),
+        ] {
+            assert!(parse_gateway(input).is_none());
+        }
+    }
 
     #[test]
     fn rejects_bad_filters_and_unbounded_scans() {
@@ -147,6 +259,21 @@ mod tests {
         let text = serialized.to_string();
         assert!(!text.contains("/mnt/nas"));
         assert!(!text.contains("private-key"));
+    }
+
+    #[test]
+    fn incomplete_pages_and_duplicate_ids_cannot_skip_inventory_rows() {
+        let row = json!({"mediaId":"movie-1","kind":"Movie","title":"Fixture","fileCount":1});
+        let short: InventoryPage = serde_json::from_value(json!({
+            "items":[row.clone()],"page":1,"pageSize":PAGE_SIZE,"totalCount":101
+        }))
+        .unwrap();
+        assert!(validate_page(&short, 1, "movie").is_err());
+        let duplicate: InventoryPage = serde_json::from_value(json!({
+            "items":[row.clone(),row],"page":1,"pageSize":PAGE_SIZE,"totalCount":2
+        }))
+        .unwrap();
+        assert!(validate_page(&duplicate, 1, "movie").is_err());
     }
 
     #[test]

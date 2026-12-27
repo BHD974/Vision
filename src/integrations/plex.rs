@@ -1,8 +1,33 @@
 use super::*;
 
+#[path = "plex/global.rs"]
+pub(crate) mod global;
+
 #[path = "plex/discovery.rs"]
 mod discovery;
 pub(crate) use discovery::discovery_seeds;
+#[path = "plex/history_metadata.rs"]
+mod history_metadata;
+#[cfg(target_os = "linux")]
+pub(crate) use history_metadata::cache::{validate_archived_metadata, validate_recovery_metadata};
+pub(crate) use history_metadata::personal_metadata;
+#[path = "plex/history_music_identity.rs"]
+mod history_music_identity;
+pub(crate) use history_music_identity::personal_artist_ids;
+
+fn movie_edition(item: &Value) -> Option<&'static str> {
+    if item["type"] != "movie" {
+        return None;
+    }
+    let raw = item["editionTitle"].as_str().filter(|s| s.len() <= 64)?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "director's cut" | "director’s cut" | "directors cut" => Some("directorsCut"),
+        "theatrical" | "theatrical cut" | "theatrical edition" => Some("theatrical"),
+        "extended" | "extended edition" | "extended cut" => Some("extended"),
+        "imax" => Some("imax"),
+        _ => None,
+    }
+}
 
 #[path = "plex/catalog.rs"]
 mod catalog;
@@ -10,6 +35,10 @@ mod catalog;
 mod history_art;
 #[path = "plex/history_ids.rs"]
 mod history_ids;
+#[path = "plex/live_catalogue.rs"]
+pub(crate) mod live_catalogue;
+#[path = "plex/watch_live_details.rs"]
+mod live_details;
 pub(crate) use history_art::poster;
 #[path = "plex/client.rs"]
 mod client;
@@ -21,7 +50,8 @@ mod settings;
 mod statistics;
 
 pub(crate) use catalog::{
-    active_sessions, children, library_inventory, overview, playback_history, recently_added,
+    active_sessions, children, library_inventory, overview, personal_history_page,
+    playback_history, recently_added,
 };
 pub(crate) use matching::match_inventory;
 pub(crate) use settings::{save, status, test};
@@ -43,6 +73,15 @@ use client::valid_settings;
 use matching::external_match;
 #[cfg(test)]
 use statistics::{count_label, record_sample, Observations};
+
+#[path = "plex/personal_accounts.rs"]
+mod personal_accounts;
+pub(crate) use personal_accounts::personal_accounts;
+#[path = "plex/watch_status.rs"]
+mod watch_status;
+pub(crate) use watch_status::{
+    retired_watch_index, watch_index_schema, watch_index_tool, watch_status_page,
+};
 
 #[cfg(test)]
 mod tests {
@@ -103,6 +142,30 @@ mod tests {
         assert!(result["nextOffset"].is_null());
         assert!(history(&json!({"MediaContainer":{}}), 0).is_err());
     }
+    #[test]
+    fn plex_inventory_projects_only_recognized_movie_editions() {
+        let data = json!({"MediaContainer":{"Metadata":[
+            {"type":"movie","editionTitle":"Director's Cut"},
+            {"type":"movie","editionTitle":"IMAX"},
+            {"type":"movie","editionTitle":"Theatrical"},
+            {"type":"movie","editionTitle":"private/path","title":"Film IMAX"},
+            {"type":"movie","title":"Film - Extended Edition"},
+            {"type":"episode","editionTitle":"IMAX"},
+            {"type":"movie","editionTitle":"Extended Edition"},
+            {"type":"movie","editionTitle":"IMAX Director's Cut"}
+        ]}});
+        let result = inventory(&data, 0).unwrap();
+        let rows = &result["items"];
+        assert_eq!(rows[0]["edition"], "directorsCut");
+        assert_eq!(rows[1]["edition"], "imax");
+        assert_eq!(rows[2]["edition"], "theatrical");
+        assert_eq!(rows[6]["edition"], "extended");
+        for i in [3, 4, 5, 7] {
+            assert!(rows[i]["edition"].is_null());
+        }
+        assert!(!result.to_string().contains("private"));
+    }
+
     #[test]
     fn plex_inventory_projection() {
         let data = json!({"MediaContainer":{"totalSize":1,"Metadata":[{"ratingKey":"12","title":"Film","Guid":[{"id":"tmdb://123"},{"id":"other://secret"}],"Media":[{"videoCodec":"av1","Part":[{"size":100,"file":"/private/file"}]}]}]}});

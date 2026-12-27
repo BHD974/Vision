@@ -119,7 +119,7 @@ fn session_cookie(headers: &axum::http::HeaderMap) -> Option<HeaderValue> {
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Torrent {
     #[serde(default)]
-    hash: Option<String>,
+    pub(super) hash: Option<String>,
     name: String,
     state: String,
     progress: f64,

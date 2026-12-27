@@ -119,3 +119,52 @@ async fn dsm_method_not_found_is_reported_without_retry() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     server.abort();
 }
+
+#[tokio::test]
+async fn second_page_failure_keeps_first_page_without_leaking_task_ids() {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let app = Router::new().route(
+        "/tasks",
+        post(move |body: String| {
+            let calls = calls.clone();
+            async move {
+                let fields: HashMap<_, _> = url::form_urlencoded::parse(body.as_bytes())
+                    .into_owned()
+                    .collect();
+                assert_eq!(fields["method"], "list");
+                let offset = calls.fetch_add(1, Ordering::SeqCst);
+                assert_eq!(fields["offset"], offset.to_string());
+                if offset == 0 {
+                    Json(json!({"success":true,"data":{"offset":0,"total":2,"tasks":[
+                        {"id":"private","title":"sample","size":10,"status":"waiting"}
+                    ]}}))
+                } else {
+                    Json(json!({"success":false,"error":{"code":105}}))
+                }
+            }
+        }),
+    );
+    let (base, task) = crate::router_tests::test_server(app).await;
+    let config = crate::router_tests::test_state(&std::env::temp_dir());
+    let client = safe_client_with_policy(&base, config.network_policy)
+        .await
+        .unwrap();
+    let session = Session {
+        client,
+        base,
+        sid: "test".into(),
+        auth: (String::new(), String::new()),
+        task_api: ("/tasks".into(), "3".into()),
+    };
+    let (state, items) = pagination::collect(&session).await;
+    task.abort();
+    assert_eq!(observed.load(Ordering::SeqCst), 2);
+    assert_eq!(state, "partial");
+    assert_eq!(items.len(), 1);
+    assert!(!json!(items).to_string().contains("private"));
+}

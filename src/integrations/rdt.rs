@@ -121,7 +121,7 @@ pub(super) async fn read_summaries(
     Ok(Some(
         RdtClient::connect(&settings, c.network_policy)
             .await?
-            .list()
+            .list_with_details()
             .await?,
     ))
 }
@@ -180,6 +180,8 @@ mod tests {
         }))
         .unwrap();
         let value = serde_json::to_value(raw.safe_summary().unwrap()).unwrap();
+        assert_eq!(value["providerProgressInvalid"], true);
+        assert_eq!(value["providerSpeedInvalid"], true);
         assert!(value["providerProgressPercent"].is_null());
         assert!(value["providerSpeedBytesPerSecond"].is_null());
         assert_eq!(value["state"], "unknown");
@@ -212,14 +214,31 @@ mod tests {
                     }
                     (
                         StatusCode::OK,
-                        Json(json!([{
-                            "torrentId": "12345678-1234-1234-1234-123456789abc",
-                            "rdName": "Film", "rdStatus": 3, "rdProgress": 50,
-                            "fileOrMagnet": "private", "rdId": "provider-secret"
-                        }])),
+                        Json(json!((0..6)
+                            .map(|i| json!({
+                                "torrentId": format!("12345678-1234-1234-1234-{i:012}"),
+                                "rdName": "Film", "rdStatus": 3, "rdProgress": 50,
+                                "fileOrMagnet": "private", "rdId": "provider-secret"
+                            }))
+                            .collect::<Vec<_>>())),
                     )
                 }),
             );
+        let app = app.route(
+            "/Api/Torrents/Get/:id",
+            get(
+                |axum::extract::Path(id): axum::extract::Path<String>| async move {
+                    Json(json!({
+                        "torrentId": id,
+                        "downloadsCount": if id.ends_with('3') { 2 } else { 1 },
+                        "downloads": [{
+                            "downloadId": "one", "bytesTotal": 100, "bytesDone": 40,
+                            "speed": 10, "downloadStarted": "2026-01-01"
+                        }]
+                    }))
+                },
+            ),
+        );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -232,8 +251,20 @@ mod tests {
             .await
             .unwrap();
         let items = client.list().await.unwrap();
-        assert_eq!(items.len(), 1);
+        assert_eq!(items.len(), 6);
         assert_eq!(items[0].state, TransferState::Downloading);
+        let detailed = client.list_with_details().await.unwrap();
+        let rows = serde_json::to_value(&detailed).unwrap();
+        for index in [0usize, 1, 2, 4] {
+            assert_eq!(rows[index]["localCoverage"], "available");
+            assert_eq!(rows[index]["providerProgressPercent"], 50);
+        }
+        assert_eq!(rows[3]["localCoverage"], "partial");
+        assert_eq!(rows[5]["localCoverage"], "notRequested");
+        assert!(rows[3]["localTransfer"].is_null());
+        let value = &rows[0];
+        assert_eq!(value["localTransfer"]["downloadedBytes"], 40);
+        assert_eq!(value["localTransfer"]["estimatedSecondsRemaining"], 6);
         let wrong = RdtSettings {
             password: "invalid".into(),
             ..settings

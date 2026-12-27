@@ -35,6 +35,10 @@ pub(in super::super) async fn scan(
             );
         }
     }
+    if let Err(reason) = super::super::sentinel::scan(c, preferences).await {
+        failed = true;
+        tracing::warn!(reason, "Sentinel notification scan skipped");
+    }
     if failed {
         super::super::telemetry::record(c, "partial_failure").await;
     }

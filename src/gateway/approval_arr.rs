@@ -60,7 +60,8 @@ fn inspect_catalog(kind: ProposalKind, target: &ProposalTarget, items: &[Value])
     }
 }
 
-fn review_options(items: &[Value], text_field: &str) -> Vec<Value> {
+/// Validates a complete, bounded list of provider choice IDs and labels.
+pub(in crate::gateway) fn review_options(items: &[Value], text_field: &str) -> Vec<Value> {
     let mut ids = std::collections::HashSet::new();
     if items.len() > 200 {
         return Vec::new();
@@ -114,6 +115,8 @@ pub(crate) async fn preflight_arr(
         _ => None,
     }
     .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "ARR non configure"))?;
+    drop(settings);
+    drop(_guard);
     let client = ArrClient::new(&service_settings, c.network_policy).await?;
     let path = if kind == ProposalKind::FilmAdd {
         "/api/v3/movie"
@@ -134,6 +137,7 @@ pub(crate) async fn preflight_arr(
         (Vec::new(), Vec::new())
     };
 
+    check_review(&c, item, target).await?;
     Ok(Json(json!({
         "proposalId":item.id,
         "reviewPhase":"approved_not_executed",
@@ -192,17 +196,17 @@ fn lookup_identity(kind: ProposalKind, target: &ProposalTarget, item: &Value) ->
 
 async fn checked_choice(
     client: &ArrClient<'_>,
-    item: &Proposal,
+    kind: ProposalKind,
     target: &ProposalTarget,
     choice: &ArrDraftChoice,
 ) -> Result<(Value, String, String), ApiError> {
-    let catalog_path = if item.input.kind == ProposalKind::FilmAdd {
+    let catalog_path = if kind == ProposalKind::FilmAdd {
         "/api/v3/movie"
     } else {
         "/api/v3/series"
     };
     let catalog: Vec<Value> = client.get_json(catalog_path, ERRORS).await?;
-    if inspect_catalog(item.input.kind, target, &catalog) != "absent_from_local_catalog" {
+    if inspect_catalog(kind, target, &catalog) != "absent_from_local_catalog" {
         return Err(error(
             StatusCode::CONFLICT,
             "Média déjà présent ou catalogue ambigu",
@@ -216,7 +220,7 @@ async fn checked_choice(
         .ok_or_else(|| error(StatusCode::CONFLICT, "Dossier ARR non disponible"))?;
     let profile = selected_option(&profiles, choice.quality_profile_id)
         .ok_or_else(|| error(StatusCode::CONFLICT, "Profil qualité non disponible"))?;
-    let (lookup_path, term) = if item.input.kind == ProposalKind::FilmAdd {
+    let (lookup_path, term) = if kind == ProposalKind::FilmAdd {
         (
             "/api/v3/movie/lookup",
             format!("tmdb:{}", target.external_id),
@@ -230,7 +234,7 @@ async fn checked_choice(
     let candidates: Vec<Value> = client
         .get_json_with_text_query(lookup_path, &[("term", term.as_str())], ERRORS)
         .await?;
-    if candidates.len() != 1 || !lookup_identity(item.input.kind, target, &candidates[0]) {
+    if candidates.len() != 1 || !lookup_identity(kind, target, &candidates[0]) {
         return Err(error(
             StatusCode::CONFLICT,
             "Identité du média ARR non vérifiée",
@@ -271,8 +275,12 @@ pub(crate) async fn validate_arr_draft(
         _ => None,
     }
     .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "ARR non configuré"))?;
+    drop(settings);
+    drop(_guard);
     let client = ArrClient::new(&service_settings, c.network_policy).await?;
-    let (candidate, root, profile) = checked_choice(&client, item, target, &choice).await?;
+    let (candidate, root, profile) =
+        checked_choice(&client, item.input.kind, target, &choice).await?;
+    check_review(&c, item, target).await?;
     Ok(Json(json!({
         "proposalId":item.id,
         "reviewPhase":"approved_not_executed",
@@ -289,6 +297,49 @@ pub(crate) async fn validate_arr_draft(
         "readyForHumanConfirmation":false
     })))
 }
+
+// Recheck the decision and the origin after network reads, before returning review data.
+async fn check_review(
+    c: &Shared,
+    original: &Proposal,
+    target: &ProposalTarget,
+) -> Result<(), ApiError> {
+    let _guard = c.gateway.approval_lock.lock().await;
+    let records = load(c, crate::security::session::now()).await?;
+    let settings = c.gateway.settings.read().await;
+    ensure_current(&records, &settings, original, target)
+}
+
+fn ensure_current(
+    records: &[Proposal],
+    settings: &GatewaySettings,
+    original: &Proposal,
+    target: &ProposalTarget,
+) -> Result<(), ApiError> {
+    let now = crate::security::session::now();
+    let valid = records.iter().any(|item| {
+        item.id == original.id
+            && item.origin == original.origin
+            && item.input.kind == original.input.kind
+            && item.decided_at == original.decided_at
+            && arr_review_target(item, now) == Some(target)
+    });
+    if !valid
+        || !origin_can_execute(settings, &original.origin)
+        || prior_execution_exists(records, &original.id, target)
+    {
+        return Err(error(StatusCode::CONFLICT, "Proposition ARR non éligible"));
+    }
+    Ok(())
+}
+
+#[path = "approval_arr_operation.rs"]
+mod operation;
+pub(in crate::gateway) use operation::{validate_operation, ArrEvidence};
+
+#[path = "approval_arr_delegated.rs"]
+mod delegated;
+pub(in crate::gateway) use delegated::{execute_delegated_film, FilmConfirmation};
 
 #[path = "approval_arr_dispatch.rs"]
 mod dispatch;

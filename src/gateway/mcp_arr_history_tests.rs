@@ -107,3 +107,30 @@ fn history_projects_catalog_title_without_raw_release_name() {
     assert_eq!(item["title"], "Catalog title");
     assert!(!item.to_string().contains("private"));
 }
+
+#[test]
+fn targeted_imports_require_the_correct_parent_and_episode() {
+    assert!(parse(json!({"source":"radarr","movieId":0})).is_none());
+    assert!(parse(json!({"source":"lidarr","movieId":7})).is_none());
+    assert!(parse(json!({"source":"sonarr","episodeId":8})).is_none());
+    let args = parse(json!({"source":"sonarr","seriesId":7,"episodeId":8})).unwrap();
+    let rows: Vec<Event> = serde_json::from_value(json!([
+        {"id":3,"seriesId":6,"episodeId":8,"eventType":"downloadFolderImported"},
+        {"id":2,"seriesId":7,"episodeId":9,"eventType":"downloadFolderImported"},
+        {"id":1,"seriesId":7,"episodeId":8,"eventType":"downloadFolderImported"}
+    ]))
+    .unwrap();
+    let (items, count) = summarize(Source::Sonarr, &rows, &args, false);
+    assert_eq!(count, 1);
+    assert_eq!(items[0]["eventId"], 1);
+}
+
+#[test]
+fn transfer_filter_requires_an_exact_media_target_and_opaque_key() {
+    let mut args = json!({"source":"radarr","transferRef":"a".repeat(64)});
+    assert!(parse(args.clone()).is_none());
+    args["movieId"] = json!(7);
+    assert!(parse(args.clone()).is_some());
+    args["transferRef"] = json!("invalid");
+    assert!(parse(args).is_none());
+}

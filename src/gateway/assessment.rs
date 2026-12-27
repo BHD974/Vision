@@ -5,6 +5,10 @@ use axum::{
 };
 use std::time::Duration;
 
+#[path = "assessment_coverage.rs"]
+mod coverage;
+use coverage::integration_status;
+
 const CONTEXT_TIMEOUT: Duration = Duration::from_secs(12);
 const MAX_SIGNALS: usize = 12;
 
@@ -90,14 +94,15 @@ fn section(source: &str, status: &str, collected_at: u64, data: Value) -> Value 
 
 fn overview(now: u64, integrations: Value, trends: Value, findings: Vec<Value>) -> Value {
     let trends_available = trends["availability"] == "confirmed";
+    let integrations_status = integration_status(&integrations);
     let recommendations = recommendations(&trends);
     json!({
         "apiVersion":API_VERSION,
         "readOnly":true,
         "generatedAt":now,
-        "partial":!trends_available,
+        "partial":!trends_available || integrations_status != "confirmed",
         "sections":{
-            "integrations":section("vision-config","confirmed",now,integrations),
+            "integrations":section("vision-config",integrations_status,now,integrations),
             "trends":section("vision-predictive",if trends_available {"confirmed"} else {"unavailable"},now,trends)
         },
         "findings":findings,
@@ -134,7 +139,11 @@ fn aggregate_status(value: &Value, children: &[&str]) -> &'static str {
         .count();
     if confirmed == children.len() {
         "confirmed"
-    } else if confirmed > 0 {
+    } else if confirmed > 0
+        || children
+            .iter()
+            .any(|key| value[*key]["availability"] == "partial")
+    {
         "partial"
     } else {
         "unavailable"
@@ -167,13 +176,10 @@ pub(crate) async fn context(
         libraries,
         storage,
     ) = tokio::join!(
-        async {
-            if allowed("integrations") {
-                super::context::integrations(State(c.clone())).await
-            } else {
-                Json(Value::Null)
-            }
-        },
+        collect_section(
+            allowed("integrations"),
+            super::context::integrations(State(c.clone())),
+        ),
         async {
             if allowed("trends") {
                 tokio::time::timeout(CONTEXT_TIMEOUT, super::context::trends(State(c.clone())))
@@ -226,7 +232,7 @@ pub(crate) async fn context(
             super::extended::storage(State(c.clone())),
         ),
     );
-    let Json(integrations) = integrations;
+    let integrations = integrations.unwrap_or(Value::Null);
     let trends = match trends {
         Some(Json(value)) => value,
         None => json!({"availability":"unavailable"}),
@@ -288,7 +294,9 @@ pub(crate) async fn context(
         }
     }
     output["partial"] = json!(
-        (allowed("trends") && output["sections"]["trends"]["availability"] != "confirmed")
+        (allowed("integrations")
+            && output["sections"]["integrations"]["availability"] != "confirmed")
+            || (allowed("trends") && output["sections"]["trends"]["availability"] != "confirmed")
             || (allowed("objectives") && !objectives_available)
             || (detail == "detailed" && allowed("intelligence") && !intelligence_available)
     );
@@ -314,6 +322,7 @@ pub(crate) async fn context(
             output["sections"][name] = section(name, status, now, value);
         }
     }
+    output["authorization"] = super::instructions::authorization_model();
     output["scopeRestricted"] = json!([
         "integrations",
         "trends",
@@ -333,13 +342,6 @@ pub(crate) async fn context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn aggregate_coverage_does_not_hide_missing_sources() {
-        let value =
-            json!({"plex":{"availability":"confirmed"},"quven":{"availability":"unavailable"}});
-        assert_eq!(aggregate_status(&value, &["plex", "quven"]), "partial");
-        assert_eq!(aggregate_status(&Value::Null, &["plex"]), "unavailable");
-    }
     #[test]
     fn unavailable_history_never_generates_pressure() {
         let result = overview(

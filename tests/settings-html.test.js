@@ -29,3 +29,11 @@ test('module visibility is an independent settings section',()=>{
  assert.match(html,/id="module-visibility-all"/);
  assert.match(html,/id="module-visibility-none"/);
 });
+
+test('notification preferences have their own settings page',()=>{
+ assert.match(html,/id="settings-tab-notifications" href="#notifications"/);
+ const panel=html.match(/<section class="panel" data-page="notifications" hidden>[\s\S]*?<\/section>/);
+ assert.ok(panel);
+ assert.match(panel[0],/id="gotify-pref-save"/);
+ assert.doesNotMatch(panel[0],/id="gotify-api"/);
+});

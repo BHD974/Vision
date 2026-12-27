@@ -1,3 +1,6 @@
+#[path = "gateway/approval_grab_identity.rs"]
+pub(crate) mod identity;
+
 use crate::{
     prowlarr_verification::has_zero_seed_torrent, radarr_search::radarr_release_matches_movie,
 };
@@ -101,6 +104,7 @@ pub(super) fn unique_sonarr_counterpart<'a>(
     if matches.next().is_some()
         || !sonarr_release_matches_episode(found, series_id, episode_id, true)
         || has_zero_seed_torrent(found)
+        || blocks_grab(found)
         || !found
             .get("guid")
             .and_then(Value::as_str)
@@ -196,13 +200,32 @@ pub(super) fn grab_identity_counts(
     counts
 }
 
+fn blocks_grab(found: &Value) -> bool {
+    found.get("rejected").is_some_and(|flag| flag != false)
+        || found
+            .get("rejections")
+            .is_some_and(|list| !list.as_array().is_some_and(Vec::is_empty))
+        || found
+            .get("downloadAllowed")
+            .is_some_and(|flag| flag != true)
+}
+
+/// Requires a unique upstream identity even for a rejected comparison candidate.
+pub(super) fn unique_candidate(
+    counts: &std::collections::HashMap<(&str, i64), usize>,
+    row: &Value,
+) -> bool {
+    grab_identity(row).is_some_and(|identity| counts.get(&identity) == Some(&1))
+}
+
 pub(super) fn radarr_grab_allowed(
     identity_counts: &std::collections::HashMap<(&str, i64), usize>,
     release: &Value,
     movie_id: u64,
 ) -> bool {
-    grab_identity(release).is_some_and(|identity| identity_counts.get(&identity) == Some(&1))
+    unique_candidate(identity_counts, release)
         && !has_zero_seed_torrent(release)
+        && !blocks_grab(release)
         && radarr_release_matches_movie(release, movie_id)
 }
 pub(super) fn matching_allowed_release<'a>(
@@ -216,7 +239,7 @@ pub(super) fn matching_allowed_release<'a>(
         .iter()
         .filter(|release| grab_identity(release) == Some((guid, indexer_id)));
     let found = matches.next()?;
-    if matches.next().is_some() || has_zero_seed_torrent(found) {
+    if matches.next().is_some() || has_zero_seed_torrent(found) || blocks_grab(found) {
         return None;
     }
     Some(found)
@@ -254,6 +277,22 @@ mod verified_grab_tests {
                 indexer: Some("Indexer".into()),
                 counterpart,
             }),
+        }
+    }
+
+    #[test]
+    fn fresh_rejections_block_even_a_matching_identity() {
+        for reason in [
+            json!({"rejected":true}),
+            json!({"rejected":false,"rejections":["quality"]}),
+            json!({"rejections":null}),
+            json!({"downloadAllowed":false}),
+        ] {
+            let mut row = json!({"guid":"id-1","indexerId":4});
+            for (key, value) in reason.as_object().unwrap() {
+                row[key] = value.clone();
+            }
+            assert!(matching_allowed_release(&json!([row]), "id-1", 4).is_none());
         }
     }
 

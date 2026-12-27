@@ -1,6 +1,6 @@
 use super::*;
 
-fn settings(enabled: bool, revoked: bool, scopes: Vec<&str>) -> GatewaySettings {
+pub(super) fn settings(enabled: bool, revoked: bool, scopes: Vec<&str>) -> GatewaySettings {
     GatewaySettings {
         enabled,
         mcp_enabled: false,
@@ -57,6 +57,9 @@ fn completed_seerr_requests_remain_in_history_even_without_attempt_timestamp() {
         id: "submitted".into(),
         origin: "key-1".into(),
         input: ProposalInput {
+            seasons: None,
+            constraints: None,
+            release: None,
             kind: ProposalKind::SeerrRequest,
             title: "Movie".into(),
             justification: "Reviewed".into(),
@@ -73,10 +76,23 @@ fn completed_seerr_requests_remain_in_history_even_without_attempt_timestamp() {
         decided_at: Some(1),
         execution_attempted_at: None,
         execution_request_id: Some(77),
+        release_attempt: None,
+        portainer_record: None,
     };
     assert!(!can_evict(&item, 100));
     let before = vec![item.clone()];
     let mut records = before.clone();
     assert!(!make_room(&mut records, 1, 100));
     assert_eq!(records, before);
+}
+
+#[test]
+fn permission_removal_affects_only_the_selected_proposal_origin() {
+    let mut config = settings(true, false, vec!["propose"]);
+    let mut other = config.keys[0].clone();
+    other.id = "key-2".into();
+    config.keys.push(other);
+    config.keys[0].scopes.clear();
+    assert!(!origin_can_execute(&config, "key-1"));
+    assert!(origin_can_execute(&config, "key-2"));
 }

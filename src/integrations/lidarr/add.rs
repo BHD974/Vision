@@ -81,7 +81,7 @@ fn selected<'a>(choices: &'a Value, field: &str, id: u64) -> Result<&'a Value, A
         })
 }
 
-fn canonical_artist(lookup: &[Value], id: &str, expected: &str) -> Result<Value, ApiError> {
+fn canonical_artist(lookup: &[Value], id: &str, expected: Option<&str>) -> Result<Value, ApiError> {
     let mut matching = lookup
         .iter()
         .filter(|artist| identity(artist).as_deref() == Some(id));
@@ -91,7 +91,13 @@ fn canonical_artist(lookup: &[Value], id: &str, expected: &str) -> Result<Value,
     if matching.next().is_some() {
         return Err(error(StatusCode::CONFLICT, "Identité Lidarr ambiguë"));
     }
-    if artist.get("artistName").and_then(Value::as_str) != Some(expected) {
+    let name = artist.get("artistName").and_then(Value::as_str);
+    if name.is_none_or(|name| {
+        name.trim().is_empty()
+            || name.len() > 200
+            || name.chars().any(char::is_control)
+            || expected.is_some_and(|expected| expected != name)
+    }) {
         return Err(error(
             StatusCode::CONFLICT,
             "Le nom de l'artiste a changé dans Lidarr",
@@ -122,7 +128,8 @@ async fn prepare(
     client: &ArrClient<'_>,
     intent: &ArtistIntent,
     id: &str,
-) -> Result<Value, ApiError> {
+    expected: Option<&str>,
+) -> Result<(Value, Value), ApiError> {
     let artists: Vec<Value> = client.get_json("/api/v1/artist", ERRORS).await?;
     if artists
         .iter()
@@ -137,16 +144,47 @@ async fn prepare(
     let lookup: Vec<Value> = client
         .get_json_with_text_query("/api/v1/artist/lookup", &[("term", &term)], ERRORS)
         .await?;
-    let artist = canonical_artist(&lookup, id, intent.artist_name.trim())?;
+    let artist = canonical_artist(&lookup, id, expected)?;
     let choices = options::fetch(client).await?;
-    selected(&choices, "qualityProfiles", intent.quality_profile_id)?;
-    selected(&choices, "metadataProfiles", intent.metadata_profile_id)?;
+    let quality = selected(&choices, "qualityProfiles", intent.quality_profile_id)?;
+    let metadata = selected(&choices, "metadataProfiles", intent.metadata_profile_id)?;
     let root = selected(&choices, "rootFolders", intent.root_folder_id)?;
     let path = root
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Dossier Lidarr invalide"))?;
-    Ok(payload(&artist, id, intent, path))
+    let evidence = json!({"title":artist["artistName"],"root_folder":path,
+        "quality_profile":quality["name"],"metadata_profile":metadata["name"]});
+    Ok((payload(&artist, id, intent, path), evidence))
+}
+
+/// Resolves exact MusicBrainz identity and configured choices without a provider write.
+pub(crate) async fn gateway_preview(
+    config: &Shared,
+    foreign_artist_id: &str,
+    root_folder_id: u64,
+    quality_profile_id: u64,
+    metadata_profile_id: u64,
+) -> Result<Value, ApiError> {
+    let id = normalized_id(foreign_artist_id)
+        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Identifiant MusicBrainz invalide"))?;
+    let intent = ArtistIntent {
+        foreign_artist_id: id.clone(),
+        artist_name: String::new(),
+        root_folder_id,
+        quality_profile_id,
+        metadata_profile_id,
+        confirmed: false,
+    };
+    let settings = config
+        .lidarr
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Lidarr non configuré"))?;
+    let client = ArrClient::new(&settings, config.network_policy).await?;
+    let (_, evidence) = prepare(&client, &intent, &id, None).await?;
+    Ok(evidence)
 }
 
 /// Rechecks artist identity, duplicates and choices without creating anything.
@@ -162,7 +200,7 @@ pub(crate) async fn preview(
         .clone()
         .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Lidarr non configuré"))?;
     let client = ArrClient::new(&settings, config.network_policy).await?;
-    let body = prepare(&client, &intent, &id).await?;
+    let (body, _) = prepare(&client, &intent, &id, Some(intent.artist_name.trim())).await?;
     Ok(Json(json!({
         "valid": true,
         "confirmationRequired": true,
@@ -182,8 +220,25 @@ pub(crate) async fn create(
     State(config): State<Shared>,
     Json(intent): Json<ArtistIntent>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
+    let (status, value, _) = create_inner(&config, intent, None, std::future::ready(Ok(0))).await?;
+    Ok((status, value))
+}
+
+/// Expected selection obtained from the signed conversational challenge.
+pub(crate) struct DelegatedSelection {
+    pub(crate) settings: crate::models::RadarrSettings,
+    pub(crate) evidence: Value,
+}
+
+/// Runs the existing checked write path, with a durable reservation immediately before POST.
+pub(crate) async fn create_inner(
+    config: &Shared,
+    intent: ArtistIntent,
+    delegated: Option<DelegatedSelection>,
+    reserve: impl std::future::Future<Output = Result<u64, ApiError>>,
+) -> Result<(StatusCode, Json<Value>, u64), ApiError> {
     let id = validate(&intent)?;
-    if !intent.confirmed {
+    if delegated.is_none() && !intent.confirmed {
         return Err(error(
             StatusCode::BAD_REQUEST,
             "Confirmation Lidarr requise",
@@ -197,14 +252,28 @@ pub(crate) async fn create(
         .clone()
         .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Lidarr non configuré"))?;
     let client = ArrClient::new(&settings, config.network_policy).await?;
-    let body = prepare(&client, &intent, &id).await?;
-    let current = config.lidarr.read().await;
-    if current
-        .as_ref()
-        .is_none_or(|value| value.url != settings.url || value.api_key != settings.api_key)
-    {
-        return Err(error(StatusCode::CONFLICT, "Configuration Lidarr modifiée"));
+    let (body, evidence) = prepare(&client, &intent, &id, Some(intent.artist_name.trim())).await?;
+    if delegated.as_ref().is_some_and(|expected| {
+        expected.settings.url != settings.url
+            || expected.settings.api_key != settings.api_key
+            || expected.evidence != evidence
+    }) {
+        return Err(error(StatusCode::CONFLICT, "Sélection Lidarr modifiée"));
     }
+    let attempted_at = reserve.await?;
+    // Delegated reservations already pin the configuration at the journal boundary.
+    let current = if delegated.is_none() {
+        let current = config.lidarr.read().await;
+        if current
+            .as_ref()
+            .is_none_or(|value| value.url != settings.url || value.api_key != settings.api_key)
+        {
+            return Err(error(StatusCode::CONFLICT, "Configuration Lidarr modifiée"));
+        }
+        Some(current)
+    } else {
+        None
+    };
     let response = client
         .post("/api/v1/artist")
         .json(&body)
@@ -251,6 +320,7 @@ pub(crate) async fn create(
             "artistId": created["id"],
             "searchForMissingAlbums": false
         })),
+        attempted_at,
     ))
 }
 
@@ -288,16 +358,16 @@ mod tests {
         assert!(canonical_artist(
             std::slice::from_ref(&artist),
             &input.foreign_artist_id,
-            "Example"
+            Some("Example")
         )
         .is_ok());
         assert!(canonical_artist(
             &[artist.clone(), artist],
             &input.foreign_artist_id,
-            "Example"
+            Some("Example")
         )
         .is_err());
-        assert!(canonical_artist(&[], &input.foreign_artist_id, "Example").is_err());
+        assert!(canonical_artist(&[], &input.foreign_artist_id, Some("Example")).is_err());
     }
 
     #[test]

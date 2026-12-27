@@ -131,7 +131,7 @@ input,select,textarea,.vision-form input,.vision-form select,.vision-form textar
 .cosmic-services .dash-service-title img:not([hidden]){position:absolute;left:12px;top:50%;transform:translateY(-50%)}
 .cosmic-services .dash-service .muted{font-size:12px;margin:0}
 .cosmic-integrations .section-head{flex-wrap:wrap}
-.cosmic-motto{margin-top:16px;min-height:86px;display:grid;place-items:center;text-align:center;padding:16px;border:1px solid #75459b;border-radius:14px;background:radial-gradient(ellipse at 80% 110%,#9c36db65,transparent 55%),linear-gradient(110deg,#10081d,#2c1046,#0b0713);color:#f3dfff;font-size:clamp(15px,2vw,22px);font-style:italic}
+.cosmic-motto{margin-top:16px;min-height:86px;display:grid;place-items:center;text-align:center;padding:16px;border:0;border-radius:14px;background:radial-gradient(ellipse at 80% 110%,#9c36db65,transparent 55%),linear-gradient(110deg,#10081d,#2c1046,#0b0713);color:#f3dfff;font-size:clamp(15px,2vw,22px);font-style:italic}
 @media(max-width:1150px){.cosmic-services{grid-template-columns:repeat(3,minmax(0,1fr))}.cosmic-kpis .cosmic-kpi{gap:8px;padding:12px 9px}.kpi-icon{width:36px;height:36px}}
 @media(max-width:650px){.cosmic-kpis,.cosmic-services{grid-template-columns:repeat(2,minmax(0,1fr))}.cosmic-kpis .cosmic-kpi{border-bottom:1px solid #52336b}.cosmic-kpis .cosmic-kpi:nth-child(2n){border-right:0}.cosmic-kpis .cosmic-kpi:nth-child(n+3){border-bottom:0}}
 @media(max-width:380px){.cosmic-services{grid-template-columns:1fr}}
@@ -388,3 +388,10 @@ body.auth-gate #compte{background:#11091cd9;border:1px solid #aa5ae588;box-shado
 
 .analytics-daily-layout{grid-template-columns:minmax(0,1fr)}
 .analytics-daily-layout canvas{height:300px}
+#portainer-permissions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); gap:.65rem; margin-top:1rem; min-width:0; overflow-wrap:anywhere;}
+#portainer-permissions :is(h4,p,div) {grid-column:1/-1;margin:0}
+#portainer-permissions :is(input,select,button) { min-width:0; max-width:100%; border:1px solid #82779a; border-radius:.6rem; background:#211b33; color:#faf8ff; padding:.65rem; white-space:normal;}
+#portainer-permissions button:enabled {cursor:pointer}
+#portainer-permissions button:enabled:hover {background:#574379}
+#portainer-permissions article { display:grid; gap:.4rem; min-width:0; padding:.85rem 0; border-top:1px solid #82779a66;}
+#portainer-permissions .vision-actions {display:flex;flex-wrap:wrap;gap:.45rem;margin:0}

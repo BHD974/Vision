@@ -36,7 +36,7 @@ fn choices(items: &[Value], root: bool) -> Result<Vec<Value>, ApiError> {
 }
 
 /// Reads available Lidarr choices from the pinned upstream service.
-pub(super) async fn fetch(client: &ArrClient<'_>) -> Result<Value, ApiError> {
+pub(crate) async fn fetch(client: &ArrClient<'_>) -> Result<Value, ApiError> {
     let (quality, metadata, roots): (Vec<Value>, Vec<Value>, Vec<Value>) = tokio::try_join!(
         client.get_json("/api/v1/qualityprofile", ERRORS),
         client.get_json("/api/v1/metadataprofile", ERRORS),

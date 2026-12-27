@@ -168,7 +168,7 @@ pub(super) fn inventory(data: &Value, offset: u64) -> Result<Value, ApiError> {
                 .filter(|tag| !tag.trim().is_empty() && tag.chars().count() <= 256)
                 .take(32).collect::<Vec<_>>()
         };
-        json!({"id":v.get("ratingKey"),"title":inventory_title(v),"type":v.get("type"),"posterId":history_poster_id(v),
+        json!({"id":v.get("ratingKey"),"title":inventory_title(v),"edition":super::movie_edition(v),"type":v.get("type"),"posterId":history_poster_id(v),
             "album":music_identity(v).0,"artist":music_identity(v).1,
             "duration":v.get("duration").and_then(Value::as_u64),
             "series":v.get("grandparentTitle").and_then(Value::as_str).filter(|s| s.chars().count() <= 256),
@@ -247,7 +247,11 @@ pub(super) fn history(data: &Value, offset: u64) -> Result<Value, ApiError> {
         None if c.get("size").and_then(Value::as_u64) == Some(0) => &empty,
         None => return Err(error(StatusCode::BAD_GATEWAY, "Historique Plex absent")),
     };
-    if items.len() > 50 {
+    if items.len() > 50
+        || c.get("offset").is_some_and(|v| v.as_u64() != Some(offset))
+        || c.get("size")
+            .is_some_and(|v| v.as_u64() != Some(items.len() as u64))
+    {
         return Err(error(
             StatusCode::BAD_GATEWAY,
             "Pagination Plex non respectée",
@@ -257,6 +261,7 @@ pub(super) fn history(data: &Value, offset: u64) -> Result<Value, ApiError> {
         .iter()
         .map(|v| {
             json!({
+                "genres":super::history_ids::genres(v),
                 "historyId":super::history_ids::event_id(v),
                 "mediaId":super::history_ids::media_id(v),
                 "title":v.get("title").and_then(Value::as_str),
@@ -264,6 +269,9 @@ pub(super) fn history(data: &Value, offset: u64) -> Result<Value, ApiError> {
                 "type":playback_type(v),
                 "externalIds":super::history_ids::external_ids(v),
                 "accountId":v.get("accountID").and_then(Value::as_u64),
+                "seriesId":v.get("grandparentRatingKey").and_then(|id| id.as_u64().or_else(|| id.as_str()?.parse().ok())),
+                "seasonNumber":v.get("parentIndex").and_then(Value::as_u64),
+                "episodeNumber":v.get("index").and_then(Value::as_u64),
                 "user":v.pointer("/User/title").and_then(Value::as_str),
                 "posterId":history_poster_id(v),
                 "album":music_identity(v).0,"artist":music_identity(v).1,
@@ -282,6 +290,18 @@ pub(super) fn history(data: &Value, offset: u64) -> Result<Value, ApiError> {
     )
 }
 
+/// Reads one history page using an already captured provider connection.
+pub(crate) async fn personal_history_page(
+    c: &Shared,
+    settings: &RadarrSettings,
+    offset: u64,
+) -> Result<Value, ApiError> {
+    if offset > 10_000_000 || !offset.is_multiple_of(50) {
+        return Err(error(StatusCode::BAD_REQUEST, "Pagination Plex invalide"));
+    }
+    let path=format!("/status/sessions/history/all?sort=viewedAt%3Adesc&X-Plex-Container-Start={}&X-Plex-Container-Size=50&includeGuids=1",offset);
+    history(&read(settings, &path, c.network_policy).await?, offset)
+}
 pub(crate) async fn playback_history(
     State(c): State<Shared>,
     Path(offset): Path<u64>,
@@ -312,7 +332,6 @@ pub(crate) async fn overview(State(c): State<Shared>) -> Result<Json<Value>, Api
         json!({"configured":true,"server":server,"libraries":sections}),
     ))
 }
-
 pub(crate) async fn recently_added(State(c): State<Shared>) -> Result<Json<Value>, ApiError> {
     let settings = c
         .plex
@@ -330,27 +349,8 @@ pub(crate) async fn recently_added(State(c): State<Shared>) -> Result<Json<Value
 }
 
 #[cfg(test)]
-mod notification_metadata_tests {
-    use super::*;
-
-    #[test]
-    fn inventory_projects_notification_metadata_without_raw_tags() {
-        let data = json!({"MediaContainer":{"Metadata":[{
-            "ratingKey":"12","title":"Episode","type":"episode",
-            "duration":1200000,"grandparentTitle":"Series","librarySectionID":"3",
-            "Genre":[{"tag":"Drama","private":"secret"},{"tag":""}],
-            "Collection":[{"tag":"Saga"}],"parentIndex":2,"index":4
-        }]}});
-        let page = inventory(&data, 0).unwrap();
-        let item = &page["items"][0];
-        assert_eq!(item["duration"], 1200000);
-        assert_eq!(item["series"], "Series");
-        assert_eq!(item["libraryId"], 3);
-        assert_eq!(item["genres"], json!(["Drama"]));
-        assert_eq!(item["collections"], json!(["Saga"]));
-        assert!(!page.to_string().contains("secret"));
-    }
-}
+#[path = "catalog_metadata_tests.rs"]
+mod notification_metadata_tests;
 
 /// Music tracks use their album cover, episodes use their series poster.
 pub(super) fn history_poster_id(item: &Value) -> Option<u64> {

@@ -4,6 +4,11 @@ use super::preferences::NotificationPreferences;
 #[path = "poller/arr.rs"]
 mod arr;
 pub(crate) use arr::test_import;
+#[path = "poller/overview.rs"]
+mod overview;
+pub(crate) use overview::gateway_delivery;
+#[path = "poller/sentinel.rs"]
+mod sentinel;
 #[path = "poller/telemetry.rs"]
 mod telemetry;
 #[cfg(test)]
@@ -86,10 +91,18 @@ const MAX_BATCH_ITEMS: usize = 20;
 
 /// Returns persisted delivery counts without exposing media identities or credentials.
 pub(crate) async fn delivery_status(State(c): State<Shared>) -> Result<Json<Value>, ApiError> {
+    let (report, _, _) = delivery_snapshot(c).await?;
+    Ok(Json(report))
+}
+
+async fn delivery_snapshot(
+    c: Shared,
+) -> Result<(Value, crate::notification_delivery::DeliveryLedger, bool), ApiError> {
     let preferences = preferences_file(&c)
         .load_or_default()
         .await
         .map_err(|_| super::preferences::storage_error())?;
+    let sentinel = sentinel::report(&c, &preferences).await;
     let collector = telemetry::report(&c).await;
     let _guard = c.recent_plex_lock.lock().await;
     let baselines = arr::read_baselines(&c, &preferences)
@@ -114,18 +127,21 @@ pub(crate) async fn delivery_status(State(c): State<Shared>) -> Result<Json<Valu
             DeliveryOutcome::Uncertain => uncertain += 1,
         }
     }
-    Ok(Json(json!({
+    let report = json!({
         "baselineInitialized": (preferences.sources.radarr || preferences.sources.sonarr || preferences.sources.lidarr) && (!preferences.sources.radarr || baselines.radarr) && (!preferences.sources.sonarr || baselines.sonarr) && (!preferences.sources.lidarr || baselines.lidarr),
         "sources": {"radarr": baselines.radarr, "sonarr": baselines.sonarr, "lidarr": baselines.lidarr},
         "cursors": baselines.cursors,
         "collector": collector,
+        "sentinel": sentinel,
         "collectorSources": telemetry::source_report(&c, &preferences).await,
         "pending": pending,
         "sending": sending,
         "confirmed": confirmed,
         "failed": failed,
         "uncertain": uncertain
-    })))
+    });
+    let enabled = preferences.enabled && preferences.delivery_enabled;
+    Ok((report, ledger, enabled))
 }
 
 #[cfg(test)]

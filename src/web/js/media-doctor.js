@@ -39,7 +39,34 @@ function plexWatchRow(item){
 }
 
 const byId=id=>document.getElementById(id);
+const localized=(fr,en,es,it,de)=>({fr,en,es,it,de}[currentLocale().split('-')[0]]||en);
+const conflict=()=>localized('Écart entre profil et dimensions','Profile and dimensions differ','Perfil y dimensiones distintos','Profilo e dimensioni diversi','Profil und Abmessungen weichen ab');
+function technicalText(data){
+ if(!data||typeof data!=='object')return '';
+ const frame=data.width&&data.height?data.width+' × '+data.height:null;
+ const profile=data.profileHeight?data.profileHeight+'p':null;
+ const depth=data.bitDepth?data.bitDepth+' bit':null;
+ const rate=data.bitrate?number(data.bitrate)+' bit/s':null;
+ const channels=data.audioChannels?data.audioChannels+' ch':null;
+ const subtitles=localized('Sous-titres','Subtitles','Subtítulos','Sottotitoli','Untertitel');
+ const audio=data.audioLanguages?'Audio '+data.audioLanguages:null;
+ const subs=data.subtitles?subtitles+' '+data.subtitles:null;
+ const limit=localized('Métadonnées, intégrité non vérifiée','Metadata, integrity unverified','Metadatos, integridad sin verificar','Metadati, integrità non verificata','Metadaten, Integrität ungeprüft');
+ const parts=[profile,frame,data.videoCodec,depth,rate,data.dynamicRange,data.audioCodec,channels,audio,subs,limit];
+ return ' · '+parts.filter(value=>typeof value==='string'&&value).join(' · ');
+}
+function coverageText(data){
+ if(!Number.isSafeInteger(data?.inspected)||data.inspected<1)return '';
+ const counts=[
+  [localized('Dimensions','Dimensions','Dimensiones','Dimensioni','Abmessungen'),data.dimensions],
+  [localized('Débit','Bitrate','Tasa de bits','Bitrate','Bitrate'),data.bitrate],
+  ['Audio',data.audioCodec],
+  [localized('Sous-titres','Subtitles','Subtítulos','Sottotitoli','Untertitel'),data.subtitles]
+ ];
+ return ' · '+counts.map(([name,count])=>name+' '+number(count)+'/'+number(data.inspected)).join(' · ');
+}
 const labels={
+ resolution_conflict:'',
  monitored_missing:tr('doctor.runtime.4',"Film surveillé sans fichier"),zero_size:tr('doctor.runtime.5',"Taille déclarée : 0 octet"),
  unknown_size:tr('doctor.runtime.6',"Taille non renseignée"),unknown_codec:tr('doctor.runtime.7',"Codec inconnu"),
  unknown_resolution:tr('doctor.runtime.8',"Résolution inconnue"),invalid_identity:tr('doctor.runtime.9',"Identifiant invalide"),
@@ -48,7 +75,7 @@ const labels={
 const severityLabels={warning:'Avertissement',information:'Information'};
 const kindKeys={monitored_missing:4,zero_size:5,unknown_size:6,unknown_codec:7,
  unknown_resolution:8,invalid_identity:9,duplicate_identity:10,foreign_series_file:11};
-const kindText=kind=>tr('doctor.runtime.'+kindKeys[kind],labels[kind]);
+const kindText=kind=>kind==='resolution_conflict'?conflict():tr('doctor.runtime.'+kindKeys[kind],labels[kind]);
 const severityText=level=>tr('doctor.runtime.'+(level==='warning'?12:13),severityLabels[level]);
 const number=n=>Number.isSafeInteger(n)&&n>=0?n.toLocaleString(currentLocale()):'—';
 export function doctorRows(payload,source) {
@@ -58,7 +85,7 @@ export function doctorRows(payload,source) {
   .map(f=>({source,kind:f.kind,severity:f.severity,
    title:typeof f.title==='string'&&f.title.trim()?f.title:
     'Média '+(Number.isSafeInteger(f.mediaId)&&f.mediaId>0?f.mediaId:tr('doctor.runtime.14',"non identifié")),
-   detail:kindText(f.kind)}));
+   detail:kindText(f.kind)+technicalText(f.technical)}));
 }
 const sourceNames={radarr:'Radarr',sonarr:'Sonarr'};
 export function doctorTotals(results) {
@@ -234,6 +261,7 @@ export function createDoctor(isAuthenticated) {
      tr('doctor.dynamic.infos',' · {count} information(s)',{count:number(payload.bySeverity?.information??0)})+
      (info.incomplete?tr('doctor.dynamic.partial',' · analyse partielle'):'')+(info.limited?tr('doctor.dynamic.limited',' · détails limités'):''):
     errors[source]?'Indisponible · '+errors[source]:tr('doctor.runtime.33',"Non analysé");
+   if(info)details.textContent+=coverageText(payload.technicalCoverage);
    card.append(name,details);summary.append(card);
   }
   overview.replaceChildren();

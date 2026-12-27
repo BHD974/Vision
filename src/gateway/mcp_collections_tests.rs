@@ -33,12 +33,18 @@ fn indexed_radarr_catalog_preserves_duplicate_and_untracked_distinctions() {
     assert_eq!(audit["results"][0]["status"], "ambiguousExternalId");
     assert_eq!(audit["results"][1]["status"], "trackedWithoutFileInRadarr");
     assert_eq!(audit["results"][2]["status"], "filePresentInRadarr");
-    assert_eq!(audit["results"][3]["status"], "notTrackedInRadarr");
+    assert_eq!(audit["results"][3]["status"], "identityCoverageIncomplete");
+    assert_eq!(audit["counts"]["identityCoverageIncomplete"], 1);
     assert_eq!(audit["counts"]["withFile"], 1);
     assert_eq!(audit["counts"]["trackedWithoutFile"], 1);
-    assert_eq!(audit["counts"]["notTracked"], 1);
+    assert_eq!(audit["counts"]["notTracked"], 0);
     assert_eq!(audit["counts"]["ambiguousExternalId"], 1);
-    assert_eq!(audit["counts"]["unverified"], 1);
+    assert_eq!(audit["counts"]["unverified"], 2);
+    let mut complete = data.clone();
+    complete["movies"].as_array_mut().unwrap().truncate(5);
+    let resolved = project(&args, Some(&complete));
+    assert_eq!(resolved["results"][3]["status"], "notTrackedInRadarr");
+    assert_eq!(resolved["counts"]["notTracked"], 1);
     assert_eq!(audit["globalMediaAbsenceEstablished"], false);
 }
 

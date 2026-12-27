@@ -2,6 +2,9 @@ name: Vision PR validation
 on:
   pull_request:
     branches: [main]
+concurrency:
+  group: vision-pr-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -12,12 +15,54 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-      - run: rustup default stable
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked --all-targets
-      - run: node --test tests/*.test.js
+      - name: Rust tests and offline component evidence
+        shell: bash
+        run: |
+          set -o pipefail
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          cargo test --locked --all-targets -- --color never | tee "$log"
+          node scripts/agent-evaluation.cjs verify-fixtures < "$log"
+          node scripts/global-playback-evidence.cjs < "$log"
+      - run: node --test 'tests/**/*.test.js'
+      - name: Validate recovery egress policy rendering (no host changes)
+        run: python3 -m unittest discover -s recovery/runner -p test_egress_policy.py
+      - name: Validate Rust administrator to encrypted Restic end to end
+        run: |
+          set -eu
+          tmp="$(mktemp -d)"
+          base="vision-recovery:ci-${GITHUB_SHA}"
+          integrated="vision-recovery:integration-${GITHUB_SHA}"
+          trap 'docker image rm "$integrated" "$base" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+          cargo test --locked --bin arr-manager --no-run --message-format=json > "$tmp/build.json"
+          python3 - "$tmp" <<'PY'
+          import json, pathlib, shutil, sys
+          root = pathlib.Path(sys.argv[1])
+          artifacts = [json.loads(line) for line in (root / "build.json").read_text().splitlines()]
+          candidates = [a["executable"] for a in artifacts if a.get("reason") == "compiler-artifact" and a.get("target", {}).get("name") == "arr-manager" and a.get("profile", {}).get("test") and a.get("executable")]
+          assert len(candidates) == 1, "Expected exactly one test executable"
+          shutil.copy2(candidates[0], root / "vision-test")
+          (root / "build.json").unlink()
+          PY
+          docker build --file recovery/runner/Dockerfile --tag "$base" .
+          printf 'FROM %s\nCOPY vision-test /app/vision-test\n' "$base" > "$tmp/Dockerfile"
+          docker build --tag "$integrated" "$tmp"
+          timeout 240 docker run --rm --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --memory 768m --pids-limit 128 --cpus 2 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /repository:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /run/secrets:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /run/vision-recovery:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700 \
+            --entrypoint /usr/bin/python3 "$integrated" /app/test_vision.py
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -25,4 +70,59 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - run: docker build --tag vision:ci .
+          fetch-depth: 2
+      - run: docker build --tag vision:ci --tag arr-manager:ci --iidfile "$RUNNER_TEMP/vision-$GITHUB_RUN_ID.iid" .
+      - name: Validate isolated encrypted recovery runner
+        run: |
+          set -eu
+          docker build --file recovery/runner/Dockerfile --tag vision-recovery:ci .
+          timeout 300 docker run --rm --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --memory 768m --pids-limit 128 --cpus 2 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /repository:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /run/secrets:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /run/vision-recovery:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700 \
+            --entrypoint /usr/bin/python3 vision-recovery:ci /app/test_runner.py
+      - name: Validate real SFTP recovery transport on an isolated bridge
+        run: |
+          set -eu
+          network="vision-recovery-sftp-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          image="vision-recovery-sftp:ci-${GITHUB_SHA}"
+          fixture="${network}-fixture"
+          trap 'docker rm -f "$fixture" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true; docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+          docker build --file recovery/runner/Dockerfile.sftp-test --tag "$image" .
+          docker network create --internal --driver bridge \
+            --opt com.docker.network.bridge.gateway_mode_ipv4=isolated "$network"
+          timeout 300 docker run --rm --name "$fixture" --network "$network" --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --memory 768m --pids-limit 128 --cpus 2 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /repository:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /run/secrets:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /run/vision-recovery:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700 \
+            --env VISION_RECOVERY_SFTP_FIXTURE=1 \
+            --entrypoint /usr/bin/python3 "$image" /app/test_sftp_transport.py
+      - name: Validate Restic S3 HTTPS emulator transport on an isolated bridge
+        run: |
+          set -eu
+          network="vision-recovery-s3-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          image="vision-recovery-s3:ci-${GITHUB_SHA}"
+          fixture="${network}-fixture"
+          trap 'docker rm -f "$fixture" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true; docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+          docker build --file recovery/runner/Dockerfile.s3-test --tag "$image" .
+          docker network create --internal --driver bridge \
+            --opt com.docker.network.bridge.gateway_mode_ipv4=isolated "$network"
+          timeout 300 docker run --rm --name "$fixture" --network "$network" --read-only \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --memory 768m --pids-limit 128 --cpus 2 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /repository:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /run/secrets:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700 \
+            --tmpfs /run/vision-recovery:rw,noexec,nosuid,nodev,size=1m,uid=10001,gid=10001,mode=0700 \
+            --env VISION_RECOVERY_S3_FIXTURE=1 \
+            --entrypoint /usr/bin/python3 "$image" /app/test_s3_transport.py
+
+      - name: Remove temporary image identifier
+        if: always()
+        run: rm -f "$RUNNER_TEMP/vision-$GITHUB_RUN_ID.iid"

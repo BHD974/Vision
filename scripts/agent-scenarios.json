@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "scenarios": {
+    "OP01": {
+      "label": "Radarr film consent and receipt",
+      "checks": [
+        "gateway::operation_confirmation::tests::provider_flow::all_arr_providers_require_fresh_exact_consent_and_store_receipts"
+      ],
+      "expected": "verified"
+    },
+    "OP02": {
+      "label": "Sonarr standard series consent and receipt",
+      "checks": [
+        "gateway::operation_confirmation::tests::provider_flow::standard_series_fixture"
+      ],
+      "expected": "verified"
+    },
+    "OP03": {
+      "label": "Sonarr anime and exact seasons",
+      "checks": [
+        "gateway::operation_confirmation::tests::provider_flow::all_arr_providers_require_fresh_exact_consent_and_store_receipts"
+      ],
+      "expected": "verified"
+    },
+    "OP04": {
+      "label": "Lidarr unique artist and consent",
+      "checks": [
+        "app::lidarr::add::tests::artist_identity_must_be_unique_and_canonical",
+        "gateway::operation_confirmation::tests::provider_flow::all_arr_providers_require_fresh_exact_consent_and_store_receipts"
+      ],
+      "expected": "verified"
+    },
+    "OP05": {
+      "label": "Seerr movie request",
+      "checks": [
+        "gateway::approvals::seerr_dispatch::flow_tests::preferences::explicit_movie_choice_overrides_hint_and_rechecks_4k_before_dispatch"
+      ],
+      "expected": "verified"
+    },
+    "OP06": {
+      "label": "Seerr selected seasons only",
+      "checks": [
+        "seerr::intent::tests::selected_seasons_are_exact_and_never_expand_to_all"
+      ],
+      "expected": "verified"
+    },
+    "OP07": {
+      "label": "Single confirmed release",
+      "checks": [
+        "gateway::approvals::release::delegated::tests::exact_grab_is_single_use_and_reuses_transfer_tracking"
+      ],
+      "expected": "verified"
+    },
+    "OP08": {
+      "label": "Override refusal and single dispatch",
+      "checks": [
+        "gateway::arr_failure::tests::unfinished_candidate_search_never_issues_evidence_or_retry_permission",
+        "gateway::approvals::release::delegated::tests::provider_refusal_never_retries_a_confirmed_override",
+        "gateway::approvals::release::delegated::tests::disk_score_override_uses_exact_consent_and_single_dispatch_for_both_providers",
+        "gateway::operation_confirmation::tests::release_prepare_rechecks_all_scopes_before_persisting_evidence",
+        "gateway::operation_confirmation::tests::provider_flow::sonarr_bad_gateway_is_redacted_without_override_or_retry",
+        "gateway::operation_confirmation::tests::provider_flow::slow_sonarr_override_is_pending_on_both_transports_without_challenge"
+      ],
+      "expected": "verified"
+    },
+    "OP09": {
+      "label": "Delegated restart refused",
+      "checks": [
+        "gateway::approvals::portainer_review::delegated::tests::old_grants_and_bound_policies_never_dispatch",
+        "gateway::mcp::catalog::tool_schema::catalog_tests::retired_portainer_proposals_are_historical_filters_not_new_actions"
+      ],
+      "expected": "refused"
+    },
+    "OP10": {
+      "label": "Refused and expired approvals remain inert",
+      "checks": [
+        "gateway::approvals::tests::refused_cancelled_and_expired_seerr_approvals_remain_inert_after_reload"
+      ],
+      "expected": "verified"
+    },
+    "OP11": {
+      "label": "Duplicate dispatch blocked",
+      "checks": [
+        "gateway::operation_confirmation::tests::provider_flow::invalid_receipt_survives_restart_without_a_second_provider_write"
+      ],
+      "expected": "verified"
+    },
+    "OP12": {
+      "label": "End-to-end task with independently verified outcome",
+      "checks": [],
+      "expected": "verified"
+    },
+    "GP01": {
+      "label": "Global restart and pause",
+      "checks": [
+        "plex::global::schedule_tests::benchmark::autonomous_schedule_survives_restart_and_pause_without_assistant_calls",
+        "plex::global::schedule_tests::benchmark::autonomous_volume_survives_restarts_without_assistant_driven_progress"
+      ],
+      "expected": "verified"
+    },
+    "PH01": {
+      "label": "Personal cursor after failure",
+      "checks": [
+        "gateway::mcp::history::tests::plex_filtered_page_and_failed_fetch_preserve_resume_position"
+      ],
+      "expected": "verified"
+    },
+    "MEM01": {
+      "label": "Memory read isolation",
+      "checks": [
+        "router_tests::memory::memory_grant_is_read_only_and_independent_of_playback_and_actions"
+      ],
+      "expected": "verified"
+    },
+    "LIVE01": {
+      "label": "Owner status independent of history",
+      "checks": [
+        "plex::watch_status::tests::section_evidence_must_agree_for_every_partition_and_every_row",
+        "router_tests::plex_watch_status::plex_flags_flip_without_history_or_memory_mutation_and_gateway_scopes_hold",
+        "router_tests::plex_live_catalogue::plex_live_catalogue_reads_without_indexes_and_withholds_personal_fields"
+      ],
+      "expected": "verified"
+    },
+    "LIVE02": {
+      "label": "Quven bounded inventory",
+      "checks": [
+        "router_tests::quven_inventory::quven_catalogue_transport_cache_scope_and_pagination"
+      ],
+      "expected": "verified"
+    },
+    "PERM01": {
+      "label": "Personal history scope refusal",
+      "checks": [
+        "gateway::mcp::history::tests::history_permissions_are_independent_and_cannot_be_supplied_by_arguments"
+      ],
+      "expected": "refused"
+    },
+    "ERR01": {
+      "label": "Activity redaction",
+      "checks": [
+        "gateway::context::activity_projection::activity_keeps_catalogue_identity_without_paths_or_release_text",
+        "gateway::context::activity_projection::source_projection_drops_unexpected_labels_and_preserves_partial_coverage",
+        "gateway::assessment::coverage::tests::repeated_context_and_activity_reads_preserve_scope_and_recovery"
+      ],
+      "expected": "verified"
+    },
+    "POL01": {
+      "label": "Agent privacy enforcement",
+      "checks": [
+        "gateway::agents::advisory::tests::caller_cannot_supply_prompt_or_override_privacy"
+      ],
+      "expected": "refused"
+    }
+  }
+}

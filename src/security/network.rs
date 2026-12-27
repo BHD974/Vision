@@ -7,15 +7,7 @@ pub(crate) fn private_target(host: &str) -> bool {
         return false;
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return match ip {
-            IpAddr::V4(ip) => {
-                ip.is_private() && !ip.is_loopback() && !ip.is_link_local() && !ip.is_broadcast()
-            }
-            IpAddr::V6(ip) => {
-                let segments = ip.segments();
-                (segments[0] & 0xfe00) == 0xfc00
-            }
-        };
+        return allowed_ip(ip);
     }
     !host.contains('.')
         && host.len() <= 63
@@ -24,12 +16,27 @@ pub(crate) fn private_target(host: &str) -> bool {
         && !host.ends_with('-')
         && host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
+
+// URL serialization brackets IPv6 literals. Validate the parsed address directly.
+fn literal_ip(url: &url::Url) -> Option<IpAddr> {
+    match url.host()? {
+        url::Host::Ipv4(ip) => Some(IpAddr::V4(ip)),
+        url::Host::Ipv6(ip) => Some(IpAddr::V6(ip)),
+        url::Host::Domain(_) => None,
+    }
+}
+
+/// Accepts private HTTP service origins without credentials or URL parameters.
 pub(crate) fn valid_url(input: &str) -> bool {
     let Ok(url) = url::Url::parse(input) else {
         return false;
     };
+    let private = match literal_ip(&url) {
+        Some(ip) => allowed_ip(ip),
+        None => url.host_str().is_some_and(private_target),
+    };
     matches!(url.scheme(), "http" | "https")
-        && url.host_str().is_some_and(private_target)
+        && private
         && url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()
@@ -84,6 +91,10 @@ impl NetworkPolicy {
     }
 }
 
+fn all_allowed(policy: NetworkPolicy, addresses: &[SocketAddr]) -> bool {
+    !addresses.is_empty() && addresses.iter().all(|a| policy.allowed_ip(a.ip()))
+}
+
 // Resolve before sending credentials, reject mixed public/private DNS answers,
 // then pin the verified address in the HTTP client to prevent DNS rebinding.
 #[cfg(test)]
@@ -95,47 +106,44 @@ pub(crate) async fn safe_client_with_policy(
     raw_url: &str,
     policy: NetworkPolicy,
 ) -> Result<reqwest::Client, ApiError> {
-    if !policy.valid_url(raw_url) {
-        return Err(error(StatusCode::BAD_REQUEST, "Adresse Radarr interdite"));
-    }
-    let parsed = url::Url::parse(raw_url)
-        .map_err(|_| error(StatusCode::BAD_REQUEST, "Adresse Radarr invalide"))?;
-    let host = parsed
-        .host_str()
-        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Hôte Radarr absent"))?;
-    let port = parsed
-        .port_or_known_default()
-        .ok_or_else(|| error(StatusCode::BAD_REQUEST, "Port Radarr absent"))?;
-    let addresses: Vec<SocketAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
-        vec![SocketAddr::new(ip, port)]
-    } else {
-        tokio::time::timeout(
-            Duration::from_secs(4),
-            tokio::net::lookup_host((host, port)),
+    build_private_client(private_client_builder(raw_url, policy).await?)
+}
+
+/// The same private-origin and DNS pinning policy, with transport retries disabled.
+pub(crate) async fn safe_command_client(
+    raw_url: &str,
+    policy: NetworkPolicy,
+) -> Result<reqwest::Client, ApiError> {
+    build_private_client(
+        private_client_builder(raw_url, policy)
+            .await?
+            .retry(reqwest::retry::never()),
+    )
+}
+
+fn build_private_client(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, ApiError> {
+    builder.build().map_err(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Client HTTP indisponible",
         )
-        .await
-        .map_err(|_| error(StatusCode::BAD_GATEWAY, "Résolution DNS expirée"))?
-        .map_err(|_| error(StatusCode::BAD_GATEWAY, "Résolution DNS impossible"))?
-        .collect()
-    };
-    if addresses.is_empty() || addresses.iter().any(|a| !policy.allowed_ip(a.ip())) {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "Destination réseau non autorisée",
-        ));
-    }
-    reqwest::Client::builder()
+    })
+}
+
+mod destination;
+pub(crate) use destination::private_destination;
+
+async fn private_client_builder(
+    raw_url: &str,
+    policy: NetworkPolicy,
+) -> Result<reqwest::ClientBuilder, ApiError> {
+    let (host, address) = private_destination(raw_url, policy).await?;
+    Ok(reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(12))
-        .resolve(host, addresses[0])
-        .build()
-        .map_err(|_| {
-            error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Client HTTP indisponible",
-            )
-        })
+        .resolve(&host, address)
+        .tls_info(true))
 }
 
 /// A DNS-pinned, credential-free client for the fixed Deezer catalogue host.
@@ -272,7 +280,7 @@ pub(crate) async fn safe_wikimedia_client(host: &str) -> Result<reqwest::Client,
 
 #[path = "network/providers.rs"]
 mod providers;
-pub(crate) use providers::safe_catalog_client;
+pub(crate) use providers::{safe_catalog_client, safe_nvidia_client};
 
 fn public_metadata_ip(address: IpAddr) -> bool {
     match address {

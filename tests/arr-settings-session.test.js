@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const {createIntegrationSettings}=require('../src/web/js/integration-settings.js');
 test('Arr settings ignore stale reads across logout and reconnect',async()=>{
  const nodes=new Map(),pending=[],oldDocument=global.document,oldFetch=global.fetch;
- global.document={getElementById(id){
+ global.document={querySelector:()=>null,getElementById(id){
   if(!nodes.has(id))nodes.set(id,{value:'',disabled:false,textContent:'',replaceChildren(){},addEventListener(){}});
   return nodes.get(id);
  }};

@@ -1,5 +1,5 @@
 // A page visit schedules only relevant reads, including read-only analyses when configured.
-const PAGES=new Set(['dashboard','bibliotheque','series','libraries','storage','doctor','downloads','demandes','discovery','approbations','musique','monitoring','historique','parametres','integrations','options','modules','console','compte']);
+const PAGES=new Set(['dashboard','bibliotheque','series','libraries','storage','doctor','downloads','demandes','discovery','approbations','musique','monitoring','historique','parametres','integrations','options','modules','console','compte','notifications','jarvis']);
 export function pageFromHash(hash) {
  const name=typeof hash==='string'&&hash.startsWith('#')?hash.slice(1):'';
  return PAGES.has(name)?name:'dashboard';

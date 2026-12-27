@@ -47,3 +47,12 @@ Seules les métriques natives confirmées `totals.files`, `totals.transcodes`, `
 `stats/get-pies` retourne huit catégories observées sur le serveur Free, mais seules leurs quantités sont interprétées de manière sûre ; aucune répartition par codec ou par bibliothèque n'est inférée. Les 15 entrées de diagnostic BDD sont techniques et ne sont pas affichées en supervision. Aucun champ brut potentiellement sensible n'est transmis au navigateur.
 
 Le cache de statistiques est lié à la configuration et invalidé lors d'une modification. Les tests et la recette après consolidation restent nécessaires avant fusion ou publication. Les endpoints de bibliothèques, de files et de détails de nodes ne sont pas ajoutés sans schéma Free vérifié.
+
+## Lecture par la passerelle
+
+Avec la permission `tdarr`, `vision_tdarr` expose les ressources, le nombre de nœuds enregistrés, la disponibilité du dispatch et les cinq métriques natives mises en cache. Lire le statut de chaque métrique avant sa valeur. Une erreur de mesure ne prouve pas un échec de transcodage. Le nombre de fichiers en staging ne mesure ni les workers actifs ni le nombre total de tâches en attente.
+
+Les champs `activeWorkers` et `fileErrors` restent nuls faute de données vérifiées. Une indisponibilité du dispatch ou des statistiques ne supprime pas les ressources observées.
+Si l’unité de l’espace économisé est absente, ne pas convertir ni interpréter sa valeur en octets.
+
+`processing.stagedFiles` restitue uniquement un nombre entier positif ou nul issu de `live.staged` avec statut `ok`. Lire `stagedStatus` pour connaître le statut de la mesure. La profondeur de file, les transcodages actifs et les fichiers en échec restent inconnus sans données dédiées.

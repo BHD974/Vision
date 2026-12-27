@@ -6,12 +6,42 @@ use serde::Deserialize;
 mod catalogue;
 #[path = "mcp_history_utc.rs"]
 pub(super) mod history_utc;
+#[path = "mcp_history_music.rs"]
+pub(super) mod music;
+#[path = "mcp_history_quven.rs"]
+mod personal_quven;
+#[path = "mcp_history_projection.rs"]
+mod projection;
+use projection::project;
+#[path = "mcp_history_index.rs"]
+mod index;
+#[cfg(target_os = "linux")]
+pub(crate) use index::fingerprint as history_fingerprint;
+#[cfg(target_os = "linux")]
+pub(crate) use index::recovery::{validate_archived_history, validate_history_capture};
+#[path = "mcp_history_source.rs"]
+mod provider;
+use provider::{IdentitySnapshot, Snapshot};
+#[path = "mcp_history_scan.rs"]
+mod scan;
+#[path = "mcp_timeline.rs"]
+mod timeline;
+pub(crate) use timeline::page as personal_timeline;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Source {
     Plex,
     Quven,
+    Jellyfin,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum GenreMode {
+    #[default]
+    All,
+    Any,
 }
 
 #[derive(Deserialize)]
@@ -28,8 +58,42 @@ pub(super) struct Args {
     before: Option<String>,
     genre: Option<String>,
     #[serde(default)]
-    enrich: bool,
+    genres: Vec<String>,
+    #[serde(default, rename = "genreMode")]
+    genre_mode: GenreMode,
+    #[serde(default)]
+    pub(super) enrich: bool,
+    #[serde(skip)]
+    pub(super) libraries: bool,
+    #[serde(skip)]
+    memory: bool,
+    #[serde(default)]
+    indexed: bool,
+    #[serde(default)]
+    resume: bool,
+    #[serde(default)]
+    group: bool,
+    #[serde(default)]
+    combined: bool,
+    pub(super) series_id: Option<u64>,
+    #[serde(default)]
+    pub(super) recommend: bool,
 }
+
+impl Args {
+    /// Derives optional access from the authenticated key, never the request body.
+    pub(super) fn permissions(&mut self, scopes: &GrantedScopes) {
+        self.libraries = tool_allowed(scopes, "vision_search_media");
+        self.memory = tool_allowed(scopes, "vision_memory");
+    }
+
+    fn use_catalogue(&self) -> bool {
+        let filtered = self.genre.is_some() || !self.genres.is_empty();
+        self.group || (!self.combined && (self.enrich || filtered))
+    }
+}
+
+const MAX_PAGE: u64 = 200_000;
 
 fn default_pages() -> u64 {
     1
@@ -55,11 +119,19 @@ pub(super) fn parse(value: Value) -> Option<Args> {
         (Some(start), Some(end)) => start <= end,
         _ => true,
     };
-    (args.page <= 200_000
+    (args.page <= MAX_PAGE
         && (1..=4).contains(&args.pages)
+        && (args.pages == 1 || (!args.recommend && args.series_id.is_none()))
+        && (!args.combined || args.group || (args.indexed && !args.resume && !args.enrich))
+        && args.series_id.is_none_or(|id| id > 0 && args.group)
+        && (!args.recommend || (args.group && args.series_id.is_none()))
         && valid_query
         && valid_kind
         && valid_genre
+        && args.genres.len() <= 8
+        && args.genres.iter().all(|genre| {
+            !genre.trim().is_empty() && genre.len() <= 80 && !genre.chars().any(char::is_control)
+        })
         && dates_valid
         && range_valid)
         .then_some(args)
@@ -95,68 +167,65 @@ fn valid_day(value: &str) -> bool {
         && calendar_valid
 }
 
-fn project(source: Source, page: &Value, offset: u64) -> Value {
-    let Some(rows) = page["items"].as_array() else {
-        return json!({"availability":"unavailable","items":[]});
-    };
-    let items: Vec<Value> = rows
-        .iter()
-        .take(50)
-        .filter_map(|row| match source {
-            Source::Plex => {
-                let kind = row["type"].as_str()?;
-                if !matches!(kind, "movie" | "episode") {
-                    return None;
-                }
-                Some(
-                    json!({"kind":kind,"title":row["title"],"seriesTitle":row["series"],
-                    "viewedAt":row["viewedAt"],"completion":"unknown",
-                    "mediaId":row["mediaId"],"parentLookupId":row["posterId"],
-                    "externalIds":row["externalIds"]}),
-                )
-            }
-            Source::Quven => {
-                let kind = row["kind"].as_str()?.to_ascii_lowercase();
-                if !matches!(kind.as_str(), "movie" | "episode") {
-                    return None;
-                }
-                let completion = match row["watchedToEnd"].as_bool() {
-                    Some(true) => "completed",
-                    Some(false) => "notMarkedComplete",
-                    None => "unknown",
-                };
-                Some(json!({"kind":kind,"title":row["title"],
-                    "seriesTitle":row["series"]["title"],"tmdbId":row["tmdbId"],
-                    "tvdbId":row["tvdbId"],"seriesTmdbId":row["series"]["tmdbId"],
-                    "seriesTvdbId":row["series"]["tvdbId"],
-                    "seasonNumber":row["seasonNumber"],"episodeNumber":row["episodeNumber"],
-                    "endedUtc":row["endedUtc"],"completion":completion}))
-            }
-        })
-        .collect();
-    let (name, total, next) = match source {
-        Source::Plex => ("plex", page["total"].clone(), page["nextOffset"].as_u64()),
-        Source::Quven => (
-            "quven",
-            page["totalCount"].clone(),
-            page["totalCount"]
-                .as_u64()
-                .filter(|total| offset + 50 < *total && rows.len() == 50)
-                .map(|_| offset + 50),
-        ),
-    };
-    json!({"availability":"partial","source":name,"items":items,"offset":offset,
-        "totalSourceEvents":total,"nextPage":next.map(|n| n / 50),
-        "coverage":match source {
-            Source::Plex => Value::Null,
-            Source::Quven => json!({"oldestStartedUtc":page["coverage"]["oldestStartedUtc"],
-                "newestStartedUtc":page["coverage"]["newestStartedUtc"],
-                "recordedSinceUtc":page["coverage"]["recordedSinceUtc"],
-                "importedCount":page["coverage"]["importedCount"],
-                "recordedCount":page["coverage"]["recordedCount"]}),
-        },
-        "serverWide":true,"personalHistoryEstablished":false,"completeHistoryEstablished":false,
-        "historySourceIdentity":"event","identityMatchAcrossSources":false})
+#[test]
+fn raw_timeline_is_local_even_with_library_access() {
+    let mut input = json!({"source":"plex","combined":true,"genre":"Crime"});
+    assert!(parse(input.clone()).is_none());
+    input["indexed"] = json!(true);
+    let mut args = parse(input.clone()).unwrap();
+    args.libraries = true;
+    assert!(!args.use_catalogue());
+    for name in ["resume", "enrich", "recommend"] {
+        let mut invalid = input.clone();
+        invalid[name] = json!(true);
+        assert!(parse(invalid).is_none());
+    }
+    input["group"] = json!(true);
+    assert!(parse(input).unwrap().use_catalogue());
+}
+
+#[test]
+fn bilingual_genres_require_each_requested_category_in_all_mode() {
+    let item = json!({"kind":"movie","catalogue":{"genres":["Policier","Documentaires"]}});
+    let input = json!({"source":"plex","genres":["Crime","Documentary"],"genreMode":"all"});
+    let mut args = parse(input).unwrap();
+    assert!(history_match(&item, &args));
+    args.genres.push("Drama".into());
+    assert!(!history_match(&item, &args));
+    args.genre_mode = GenreMode::Any;
+    assert!(history_match(&item, &args));
+    assert!(!history_match(&json!({"kind":"movie"}), &args));
+}
+
+/// Normalizes provider genre labels for history filters and recommendations.
+pub(crate) fn genre_key(value: &str) -> String {
+    let key = media_search::title_words(value);
+    match key.as_str() {
+        "documentary" | "documentaire" | "documental" | "documentario" | "dokumentarfilm" => {
+            "documentary".into()
+        }
+        "documentaires" | "documentaries" => "documentary".into(),
+        "crime" | "policier" | "policiers" | "krimi" | "crimen" | "crimine" => "crime".into(),
+        "adventure" | "aventure" => "adventure".into(),
+        "comedy" | "comedie" | "comédie" => "comedy".into(),
+        "drama" | "drame" => "drama".into(),
+        "family" | "familial" | "famille" => "family".into(),
+        "fantasy" | "fantastique" => "fantasy".into(),
+        "history" | "histoire" | "historique" => "history".into(),
+        "horror" | "horreur" => "horror".into(),
+        "music" | "musique" => "music".into(),
+        "mystery" | "mystere" | "mystère" => "mystery".into(),
+        "science fiction" | "sci fi" => "science fiction".into(),
+        "tv movie" | "telefilm" | "téléfilm" => "tv movie".into(),
+        "war" | "guerre" => "war".into(),
+        "reality" | "tele realite" | "telerealite" | "téléréalité" => "reality".into(),
+        "children" | "jeunesse" | "enfants" | "kids" => "children".into(),
+        "sport" | "sports" => "sport".into(),
+        "action adventure" | "action et aventure" => "action adventure".into(),
+        "sci fi fantasy" | "science fiction et fantastique" => "sci fi fantasy".into(),
+        "war politics" | "guerre et politique" => "war politics".into(),
+        _ => key,
+    }
 }
 
 fn history_match(item: &Value, args: &Args) -> bool {
@@ -167,23 +236,38 @@ fn history_match(item: &Value, args: &Args) -> bool {
             item[*field]
                 .as_str()
                 .is_some_and(|title| title.to_lowercase().contains(&needle))
-        })
-    });
-    let genre_matches = args.genre.as_ref().is_none_or(|genre| {
-        item["catalogue"]["genres"]
-            .as_array()
-            .is_some_and(|genres| {
-                genres.iter().any(|name| {
-                    name.as_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(genre.trim()))
-                })
+        }) || [&item["catalogue"]["title"], &item["plexMetadata"]["title"]]
+            .iter()
+            .any(|title| {
+                title
+                    .as_str()
+                    .is_some_and(|title| title.to_lowercase().contains(&needle))
             })
     });
-    let timestamp = item["viewedAt"]
-        .as_str()
-        .or_else(|| item["endedUtc"].as_str());
-    let plex_day = history_utc::unix_day(item["viewedAt"].as_u64());
-    let timestamp = timestamp.or(plex_day.as_deref());
+    let matches_genre = |genre: &String| {
+        let key = genre_key(genre);
+        !key.is_empty()
+            && item["catalogue"]["genres"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .any(|name| genre_key(name) == key)
+    };
+    let genre_matches = if args.genre.is_none() && args.genres.is_empty() {
+        true
+    } else {
+        let mut requested = args.genre.iter().chain(&args.genres);
+        match args.genre_mode {
+            GenreMode::All => requested.all(matches_genre),
+            GenreMode::Any => requested.any(matches_genre),
+        }
+    };
+    if args.after.is_none() && args.before.is_none() {
+        return kind_matches && title_matches && genre_matches;
+    }
+    let timestamp = history_utc::event_time(item);
+    let timestamp = timestamp.as_deref();
     let after_matches = args.after.as_ref().is_none_or(|after| {
         timestamp.is_some_and(|stamp| stamp.get(..10).is_some_and(|day| day >= after.as_str()))
     });
@@ -202,196 +286,111 @@ fn filter_page(result: &mut Value, args: &Args) {
     result["absenceProvesUnwatched"] = json!(false);
 }
 
-async fn fetch_page(c: &Shared, source: Source, offset: u64) -> Option<Value> {
+pub(super) async fn read_history(c: Shared, args: Args) -> Value {
+    let Some(profile) = IdentitySnapshot::capture(&c).await else {
+        return provider::unavailable("identityUnavailable");
+    };
+    let result = scan::read(&c, &args, &profile).await;
+    if !profile.current(&c) {
+        return provider::unavailable("identityChanged");
+    }
+    result
+}
+
+fn configured(
+    identity: &crate::gateway::personal_identity::PersonalIdentity,
+    source: Source,
+) -> bool {
     match source {
-        Source::Plex => crate::plex::playback_history(State(c.clone()), Path(offset))
-            .await
-            .ok()
-            .map(|Json(value)| value),
-        Source::Quven => crate::quven::history(State(c.clone()), Path(offset))
-            .await
-            .ok()
-            .and_then(|Json(value)| serde_json::to_value(value).ok()),
+        Source::Jellyfin => identity.jellyfin_user().is_some(),
+        Source::Plex => identity.configured(true),
+        Source::Quven => identity.configured(false),
     }
 }
 
-pub(super) async fn read_history(c: Shared, args: Args) -> Value {
-    let mut items = Vec::new();
-    let mut next = Some(args.page);
-    let mut pages_read = 0;
-    let mut last = json!({"availability":"unavailable","items":[]});
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(12);
-    let mut interrupted = false;
-    for _ in 0..args.pages {
-        let Some(page_number) = next else {
-            break;
-        };
-        let offset = page_number * 50;
-        let response = tokio::time::timeout_at(deadline, fetch_page(&c, args.source, offset))
-            .await
-            .ok()
-            .flatten();
-        let Some(page) = response else {
-            interrupted = true;
-            break;
-        };
-        let mut result = project(args.source, &page, offset);
-        if result["availability"] == "unavailable" {
-            interrupted = true;
-            break;
-        }
-        if let Some(rows) = result["items"].as_array_mut() {
-            items.append(rows);
-        }
-        next = result["nextPage"].as_u64().filter(|n| *n > page_number);
-        pages_read += 1;
-        last = result;
+fn source_name(source: Source) -> &'static str {
+    match source {
+        Source::Plex => "plex",
+        Source::Quven => "quven",
+        Source::Jellyfin => "jellyfin",
     }
-    let requested = args.enrich || args.genre.is_some();
-    let (movies, series) = if requested {
-        catalogue::enrich(&c, &mut items, deadline).await
-    } else {
-        (false, false)
-    };
-    items.retain(|item| history_match(item, &args));
-    last["items"] = json!(items);
-    last["offset"] = json!(args.page * 50);
-    last["nextPage"] = json!(next);
-    last["pagesRead"] = json!(pages_read);
-    last["interrupted"] = json!(interrupted);
-    last["filterScope"] = json!("scannedSourcePages");
-    last["dateFilterSemantics"] = json!("UTC-calendar-date");
-    last["matchedEventsInScannedPages"] = json!(last["items"].as_array().map_or(0, Vec::len));
-    last["absenceProvesUnwatched"] = json!(false);
-    last["resultsMayRepeatAcrossSources"] = json!(true);
-    last["catalogueEnrichment"] = json!(if args.enrich || args.genre.is_some() {
-        "exactExternalIdOnly"
-    } else {
-        "notRequested"
-    });
-    last["genreFilterRequiresCatalogue"] = json!(args.genre.is_some());
-    last["catalogueSourcesAvailable"] = json!({
-        "radarr":movies,"sonarr":series
-    });
-    last
+}
+
+fn observation_source(item: &Value, args: &Args) -> &'static str {
+    if !args.combined {
+        return source_name(args.source);
+    }
+    match item["source"].as_str() {
+        Some("plex") => "plex",
+        Some("quven") => "quven",
+        Some("jellyfin") => "jellyfin",
+        _ => "unknown",
+    }
+}
+
+fn identity_evidence(matched: bool) -> Value {
+    json!({
+        "scope":"administratorSelectedPersonalAccount",
+        "eventIdentityMatched":matched,
+        "otherAccountsIncluded":false,
+        "providerAdminRoleVerified":false,
+        "selectionMethod":"explicitAdministratorConfiguration"
+    })
+}
+
+async fn collect_pass(c: &Shared, pages: u64) {
+    for source in ["plex", "quven", "jellyfin"] {
+        let Some(args) = parse(json!({"source":source,"pages":pages})) else {
+            continue;
+        };
+        let Some(profile) = IdentitySnapshot::capture(c).await else {
+            continue;
+        };
+        let report = scan::read(c, &args, &profile).await;
+        if !profile.current(c)
+            || source == "quven"
+            || report["indexSaved"] != true
+            || report["interrupted"] == true
+        {
+            continue;
+        }
+        let Some(args) = parse(json!({"source":source,"pages":pages,"resume":true})) else {
+            continue;
+        };
+        if index::resume_due(c, &profile.identity, args.source).await && profile.current(c) {
+            scan::read(c, &args, &profile).await;
+        }
+    }
+    index::refresh_plex_metadata(c).await;
+}
+
+/// Collects bounded personal pages at the configured interval while the gateway is enabled.
+pub(crate) async fn collect(c: Shared) {
+    use tokio::time::{sleep, Duration, Instant};
+    const POLL: Duration = Duration::from_secs(15);
+    let mut last: Option<Instant> = None;
+    loop {
+        if c.gateway.settings.read().await.enabled {
+            match crate::gateway::personal_schedule::load(&c).await {
+                Ok(plan) if plan.enabled => {
+                    let interval = Duration::from_secs(plan.interval_seconds);
+                    if last.is_none_or(|stamp| stamp.elapsed() >= interval) {
+                        collect_pass(&c, plan.pages).await;
+                        last = Some(Instant::now());
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => tracing::warn!("Personal history schedule unavailable"),
+            }
+        }
+        sleep(POLL).await;
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "mcp_history_worker_tests.rs"]
+mod worker_tests;
 
-    #[test]
-    fn exact_date_range_handles_quven_and_empty_timestamps() {
-        let args = parse(json!({
-            "source":"quven",
-            "after":"2026-12-01",
-            "before":"2026-12-10",
-            "kind":"movie",
-            "query":"Alien"
-        }))
-        .unwrap();
-        let page = json!({"items":[
-            {"kind":"Movie","title":"Alien","endedUtc":"2026-12-01T10:00:00Z"},
-            {"kind":"Movie","title":"Alien","endedUtc":"2026-12-11T10:00:00Z"},
-            {"kind":"Movie","title":"Alien"},
-            {"kind":"Episode","title":"Alien","endedUtc":"2026-12-04T10:00:00Z"}
-        ]});
-        let mut result = project(Source::Quven, &page, 0);
-        filter_page(&mut result, &args);
-        assert_eq!(result["items"].as_array().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn genre_filter_never_guesses_from_history_title() {
-        let args = parse(json!({"source":"quven","genre":"Documentary"})).unwrap();
-        let page = json!({"items":[
-            {"kind":"Movie","title":"Crime Documentary","tmdbId":123}
-        ]});
-        let mut result = project(Source::Quven, &page, 0);
-        filter_page(&mut result, &args);
-        assert!(result["items"].as_array().unwrap().is_empty());
-    }
-
-    #[test]
-    fn history_excludes_viewers_and_does_not_invent_completion() {
-        let page = json!({"items":[{"type":"episode","title":"Crime","user":"private",
-            "accountId":123,"series":"Documentary"},{"type":"track","title":"Music"}]});
-        let result = project(Source::Plex, &page, 0);
-        assert_eq!(result["items"].as_array().unwrap().len(), 1);
-        assert_eq!(result["items"][0]["completion"], "unknown");
-        assert!(!result.to_string().contains("private"));
-        assert_eq!(result["personalHistoryEstablished"], false);
-    }
-
-    #[test]
-    fn quven_preserves_explicit_completion_and_parent_identity() {
-        let page = json!({"items":[{"kind":"Episode","title":"Episode","watchedToEnd":true,
-            "series":{"title":"Crime","tvdbId":123},"viewer":{"name":"private"}}]});
-        let result = project(Source::Quven, &page, 0);
-        assert_eq!(result["items"][0]["completion"], "completed");
-        assert_eq!(result["items"][0]["seriesTvdbId"], 123);
-        assert!(!result.to_string().contains("private"));
-    }
-
-    #[test]
-    fn filtered_empty_page_preserves_next_page() {
-        let args = parse(json!({"source":"plex","query":"Crime","kind":"episode"})).unwrap();
-        let mut result = project(
-            Source::Plex,
-            &json!({"items":[{"type":"movie","title":"Other"}],"nextOffset":50}),
-            0,
-        );
-        filter_page(&mut result, &args);
-        assert_eq!(result["items"], json!([]));
-        assert_eq!(result["nextPage"], 1);
-        assert_eq!(result["absenceProvesUnwatched"], false);
-    }
-
-    #[test]
-    fn plex_unix_timestamp_date_filter_is_utc_based() {
-        let args = parse(json!({"source":"plex","after":"1970-01-02",
-            "before":"1970-01-02"}))
-        .unwrap();
-        let data = json!({"items":[
-            {"type":"movie","title":"Before","viewedAt":86_399},
-            {"type":"movie","title":"Match","viewedAt":86_400},
-            {"type":"movie","title":"After","viewedAt":172_800},
-            {"type":"movie","title":"Unknown"}
-        ]});
-        let mut result = project(Source::Plex, &data, 0);
-        filter_page(&mut result, &args);
-        assert_eq!(result["items"].as_array().unwrap().len(), 1);
-        assert_eq!(result["items"][0]["title"], "Match");
-    }
-
-    #[test]
-    fn history_date_filter_rejects_unknown_timestamps() {
-        let args = parse(json!({"source":"plex","after":"2026-12-01"})).unwrap();
-        let page = json!({"items":[
-            {"type":"movie","title":"Old","viewedAt":"2026-11-30T23:59:00Z"},
-            {"type":"movie","title":"New","viewedAt":"2026-12-01T10:00:00Z"},
-            {"type":"movie","title":"Unknown"}
-        ]});
-        let mut result = project(Source::Plex, &page, 0);
-        filter_page(&mut result, &args);
-        assert_eq!(result["items"].as_array().unwrap().len(), 1);
-        assert_eq!(result["items"][0]["title"], "New");
-    }
-
-    #[test]
-    fn rejects_unknown_sources_and_excessive_pages() {
-        assert!(parse(json!({"source":"plex","page":200001})).is_none());
-        assert!(parse(json!({"source":"other"})).is_none());
-        assert!(parse(json!({"source":"quven"})).is_some());
-        assert!(parse(json!({"source":"quven","pages":5})).is_none());
-        assert!(parse(json!({"source":"quven","pages":4})).is_some());
-        assert!(parse(json!({"source":"quven","genre":" " })).is_none());
-        assert!(
-            parse(json!({"source":"plex","after":"2026-12-15","before":"2026-12-01"})).is_none()
-        );
-        assert!(parse(json!({"source":"plex","after":"2026-13-01"})).is_none());
-        assert!(parse(json!({"source":"plex","after":"2026-02-29"})).is_none());
-        assert!(parse(json!({"source":"plex","after":"2024-02-29"})).is_some());
-        assert!(parse(json!({"source":"plex","before":"2026-04-31"})).is_none());
-    }
-}
+#[cfg(test)]
+#[path = "mcp_history_tests.rs"]
+mod tests;

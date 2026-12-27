@@ -31,6 +31,10 @@ fn poster_url(id: Option<&str>) -> Option<String> {
         .map(|id| format!("/api/jellyfin/poster/{id}"))
 }
 
+#[path = "jellyfin/personal.rs"]
+mod personal;
+pub(crate) use personal::personal_playback;
+
 #[path = "jellyfin/poster.rs"]
 mod poster;
 pub(crate) use poster::image as poster;
@@ -126,6 +130,15 @@ pub(crate) async fn save(
             )
         })?;
     }
+    let _history_guard = c.gateway.history_lock.lock().await;
+    let mut guard = c.jellyfin.write().await;
+    if guard
+        .as_ref()
+        .is_none_or(|old| old.url != s.url || old.api_key != s.api_key)
+    {
+        crate::gateway::personal_identity::invalidate_locked(&c, &["personal-jellyfin-index.json"])
+            .await?;
+    }
     crate::storage::json_file::JsonFile::<()>::new(c.jellyfin_file.clone())
         .save_bytes(&encrypted)
         .await
@@ -135,7 +148,7 @@ pub(crate) async fn save(
                 "Enregistrement Jellyfin impossible",
             )
         })?;
-    *c.jellyfin.write().await = Some(s);
+    *guard = Some(s);
     Ok(Json(json!({"saved":true})))
 }
 pub(crate) async fn server(State(c): State<Shared>) -> Result<Json<Value>, ApiError> {
@@ -250,6 +263,29 @@ pub(crate) async fn comparison_inventory(c: &Shared, offset: u64) -> Result<Valu
         ));
     }
     Ok(page)
+}
+
+pub(crate) async fn personal_accounts(c: &Shared) -> Result<Value, ApiError> {
+    let settings = c
+        .jellyfin
+        .read()
+        .await
+        .clone()
+        .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Jellyfin not configured"))?;
+    let raw = read(&settings, "/Users", c.network_policy).await?;
+    let rows = raw
+        .as_array()
+        .ok_or_else(|| error(StatusCode::BAD_GATEWAY, "Jellyfin users unavailable"))?;
+    let items: Vec<_> = rows
+        .iter()
+        .take(500)
+        .filter_map(|row| {
+            let id = row["Id"].as_str().filter(|id| valid_item_id(id))?;
+            let name = row["Name"].as_str().filter(|name| name.len() <= 256)?;
+            Some(json!({"id":id,"name":name,"administrator":row["Policy"]["IsAdministrator"].as_bool()}))
+        })
+        .collect();
+    Ok(json!({"items":items,"partial":rows.len()>500}))
 }
 
 #[cfg(test)]

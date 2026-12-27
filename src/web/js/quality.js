@@ -34,8 +34,31 @@ function visionScore(groups,matched,unknown){
  if(!groups.length)return null;
  return {score:Math.round(100*matched/groups.length),maximum:Math.round(100*(matched+unknown)/groups.length),matched,total:groups.length,unknown};
 }
+function contradictoryClaims(text){
+ const multiple=terms=>terms.filter(term=>qualityTermFound(text,term)).length>1;
+ return multiple(['2160p','1080p','720p','480p'])||multiple(['av1','h264','h265','vp9','mpeg2','vc1'])||
+  (qualityTermFound(text,'sdr')&&['hdr','hdr10','hdr10+','dv','hlg'].some(term=>qualityTermFound(text,term)));
+}
+function editionRisk(movie,release){
+ if(!movie.hasFile||!Object.hasOwn(movie,'edition'))return false;
+ const title=normalizeQualityText(release.title);
+ const current=normalizeQualityText(movie.edition);
+ const editions=[['directors cut','director s cut'],['extended','extended edition','extended cut'],['imax'],['theatrical','theatrical edition','theatrical cut']];
+ const hints=editions.filter(names=>names.some(term=>qualityTermFound(title,term)));
+ if(!current)return hints.length>0;
+ return hints.length!==1||!hints[0].includes(current);
+}
+/** Prevents uncertain candidates from becoming upgrade suggestions. */
+export function uncertainRelease(release,candidate){
+ if(release.source==='prowlarr'||candidate?.contradictory||release.grabAvailable===false)return true;
+ if(release.rejections!=null&&(!Array.isArray(release.rejections)||release.rejections.length))return true;
+ return String(release.protocol||'').toLowerCase()==='torrent'&&(!Number.isFinite(release.seeders)||release.seeders<=0);
+}
 function releaseVisionScore(release,groups){
  const searchable=normalizeQualityText([release.title,release.quality].filter(v=>typeof v==='string').join(' '));
+ if(groups.length&&contradictoryClaims(searchable)){
+  return {...visionScore(groups,0,groups.length),recognized:[],unverified:groups.map(g=>g.join(' | ')),contradictory:true};
+ }
  const matched=groups.filter(g=>g.some(t=>qualityTermFound(searchable,t))).length;
  const score=visionScore(groups,matched,groups.length-matched);
  if(!score)return null;
@@ -43,10 +66,18 @@ function releaseVisionScore(release,groups){
 }
 function compareVisionRelease(movie,release,current,candidate){
  const sizeKnown=movie.hasFile&&Number.isFinite(movie.size)&&movie.size>0&&Number.isFinite(release.size)&&release.size>0;
- return {delta:current&&candidate?candidate.score-current.score:null,bytes:sizeKnown?release.size-movie.size:null,percent:sizeKnown?Math.round(100*(release.size-movie.size)/movie.size):null};
+ const details={};
+ if(editionRisk(movie,release))details.editionRisk=true;
+ if(candidate?.contradictory)details.contradictory=true;
+ if(current?.recognized&&candidate?.recognized){
+  details.gained=candidate.recognized.filter(g=>!current.recognized.includes(g));
+  details.notRetained=current.recognized.filter(g=>!candidate.recognized.includes(g));
+ }
+ return {...details,delta:current&&candidate?candidate.score-current.score:null,bytes:sizeKnown?release.size-movie.size:null,percent:sizeKnown?Math.round(100*(release.size-movie.size)/movie.size):null};
 }
 function visionRecommendation(release,current,candidate,comparison,eligible){
  if(!eligible||release.rejected!==false||!candidate||!current||comparison.delta===null)return null;
+ if(comparison.editionRisk||uncertainRelease(release,candidate))return null;
  // Storage recommendations must not lose a previously recognized objective.
  const preserves=current.recognized.every(g=>candidate.recognized.includes(g));
  const improves=preserves&&candidate.score>current.maximum;
@@ -56,8 +87,13 @@ function visionRecommendation(release,current,candidate,comparison,eligible){
  if(saves&&candidate.score>=current.maximum)return 'Économie de stockage à conformité comparable';
  return null;
 }
-function describeVisionComparison(c){
+function describeVisionComparison(c,locale=globalThis.document?.documentElement?.lang||'fr'){
+ const t=(fr,en,es,it,de)=>({fr,en,es,it,de}[locale.split('-')[0]]||en);
  const parts=[];
+ if(c.editionRisk)parts.push(t('Édition différente ou non vérifiée','Edition differs or is unverified','Edición distinta o sin verificar','Edizione diversa o non verificata','Fassung abweichend oder ungeprüft'));
+ if(c.contradictory)parts.push(t('Indications contradictoires dans les métadonnées','Conflicting metadata','Metadatos contradictorios','Metadati contraddittori','Widersprüchliche Metadaten'));
+ if(c.gained?.length)parts.push(t('Critères supplémentaires annoncés','Additional claimed matches','Criterios adicionales anunciados','Criteri aggiuntivi dichiarati','Zusätzlich angegebene Kriterien')+' · '+c.gained.join(', '));
+ if(c.notRetained?.length)parts.push(t('Critères actuels non retrouvés','Current criteria not found','Criterios actuales no encontrados','Criteri attuali non trovati','Aktuelle Kriterien nicht gefunden')+' · '+c.notRetained.join(', '));
  if(c.delta!==null)parts.push('Écart de score estimé : '+(c.delta>0?'+':'')+c.delta+' points');
  if(c.bytes!==null)parts.push('Écart de taille estimé : '+(c.bytes>0?'+':'')+(c.bytes/1073741824).toFixed(2)+' Gio ('+(c.percent>0?'+':'')+c.percent+' %)');
  return parts.join(' · ');

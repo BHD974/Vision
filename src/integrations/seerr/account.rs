@@ -9,10 +9,15 @@ pub(crate) async fn account(State(config): State<Shared>) -> Result<Json<Value>,
         .clone()
         .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Seerr non configuré"))?;
     let client = ArrClient::new(&settings, config.network_policy).await?;
+    Ok(Json(read_account(&client).await?))
+}
+
+/// Reads the authenticated account through the shared sanitized projection.
+pub(crate) async fn read_account(client: &ArrClient<'_>) -> Result<Value, ApiError> {
     let account: Value = client
         .get_json(&Service::Seerr.status_path(), ERRORS)
         .await?;
-    Ok(Json(project_account(&account)?))
+    project_account(&account)
 }
 
 fn project_account(account: &Value) -> Result<Value, ApiError> {

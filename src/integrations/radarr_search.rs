@@ -151,6 +151,9 @@ pub(super) async fn radarr_releases(
     });
     let safe: Vec<Value> = prioritized.into_iter().take(150).map(|(r, grab_available)| {
         json!({
+        "delegationIdentityMatches":crate::release_validation::identity::matches(r,movie_id,0),
+        "comparisonEligible":crate::release_validation::unique_candidate(&identity_counts,r)
+            && radarr_release_matches_movie(r,movie_id) && !has_zero_seed_torrent(r),
         "grabAvailable":grab_available,"releaseIdentity":release_identity(r),
         "title":r.get("title"),"quality":r.pointer("/quality/quality/name"),"size":r.get("size"),
         "guid":r.get("guid"),"indexerId":r.get("indexerId"),

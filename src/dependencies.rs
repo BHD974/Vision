@@ -1,5 +1,7 @@
 #[path = "integrations/deezer.rs"]
 pub(crate) mod deezer;
+#[path = "integrations/home_assistant.rs"]
+pub(crate) mod home_assistant;
 pub(super) use crate::domain::{notification_delivery, recent_media};
 pub(super) use crate::security::network::*;
 pub(super) use crate::security::session::*;
@@ -9,8 +11,7 @@ pub(super) use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
 };
 pub(super) use argon2::{
-    password_hash::{PasswordHash, SaltString},
-    Argon2, PasswordHasher, PasswordVerifier,
+    password_hash::phc::PasswordHash, Argon2, PasswordHasher, PasswordVerifier,
 };
 pub(super) use axum::{
     extract::{Path, State},

@@ -7,6 +7,22 @@ use serde::de::DeserializeOwned;
 
 const MAX_ARR_JSON_BYTES: usize = 32 * 1024 * 1024;
 
+/// Collects distinct text and structured title aliases without provider metadata.
+pub(crate) fn alternate_titles(row: &serde_json::Value) -> Vec<&str> {
+    const MAX_ALIASES: usize = 50;
+    let mut seen = std::collections::HashSet::new();
+    row["alternateTitles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().or_else(|| v["title"].as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .filter(|s| seen.insert(*s))
+        .take(MAX_ALIASES)
+        .collect()
+}
+
 /// French error messages preserved by callers of read-only ARR requests.
 pub(crate) struct ReadErrors {
     pub(crate) transport: &'static str,
@@ -66,14 +82,14 @@ impl<'a> ArrClient<'a> {
         path: &str,
         transport: &'static str,
         rejected: &'static str,
-    ) -> Result<(), ApiError> {
+    ) -> Result<reqwest::Response, ApiError> {
         let response = self
             .get(path)
             .send()
             .await
             .map_err(|_| error(StatusCode::BAD_GATEWAY, transport))?;
         if response.status().is_success() {
-            Ok(())
+            Ok(response)
         } else {
             Err(error(StatusCode::BAD_GATEWAY, rejected))
         }

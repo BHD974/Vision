@@ -10,6 +10,7 @@ pub(crate) enum Service {
     Gotify,
     Seerr,
     Lidarr,
+    HomeAssistant,
 }
 
 impl Service {
@@ -26,6 +27,7 @@ impl Service {
             Self::Gotify => "Gotify",
             Self::Seerr => "Seerr",
             Self::Lidarr => "Lidarr",
+            Self::HomeAssistant => "Home Assistant",
         }
     }
 
@@ -38,6 +40,7 @@ impl Service {
             Self::Tdarr => "v2",
             Self::Rdt | Self::Gotify => "",
             Self::Seerr => "v1",
+            Self::HomeAssistant => "",
         }
     }
 
@@ -54,6 +57,7 @@ impl Service {
             Self::Gotify => "gotify.enc",
             Self::Seerr => "seerr.enc",
             Self::Lidarr => "lidarr.enc",
+            Self::HomeAssistant => "home-assistant.enc",
         }
     }
 
@@ -66,6 +70,7 @@ impl Service {
             Self::Rdt => "IsLoggedIn",
             Self::Gotify => "version",
             Self::Seerr => "auth/me",
+            Self::HomeAssistant => "/api/",
         }
     }
 
@@ -80,6 +85,7 @@ impl Service {
             Self::Rdt => "/Api/Authentication/IsLoggedIn".to_owned(),
             Self::Gotify => "/version".to_owned(),
             Self::Seerr => "/api/v1/auth/me".to_owned(),
+            Self::HomeAssistant => self.probe_path().to_owned(),
         }
     }
 }

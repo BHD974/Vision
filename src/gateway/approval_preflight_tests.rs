@@ -6,6 +6,9 @@ fn sample(status: ProposalStatus) -> Proposal {
         id: "proposal".into(),
         origin: "muse".into(),
         input: ProposalInput {
+            seasons: None,
+            constraints: None,
+            release: None,
             kind: ProposalKind::SeerrRequest,
             title: "Test film".into(),
             justification: "Reviewed".into(),
@@ -22,6 +25,8 @@ fn sample(status: ProposalStatus) -> Proposal {
         decided_at: Some(now.saturating_sub(20)),
         execution_attempted_at: None,
         execution_request_id: None,
+        release_attempt: None,
+        portainer_record: None,
     }
 }
 
@@ -111,4 +116,25 @@ fn another_origin_prior_attempt_blocks_same_canonical_target() {
     assert!(
         eligible_for_confirmation(&[previous, item.clone()], &item, &settings(), now).is_none()
     );
+}
+
+#[test]
+fn disjoint_seasons_are_independent_but_legacy_or_overlapping_intents_block() {
+    let mut previous = sample(ProposalStatus::Approved);
+    previous.input.target.as_mut().unwrap().media_type = "series".into();
+    previous.input.seasons = Some(vec![1, 2]);
+    previous.execution_attempted_at = Some(previous.created_at);
+    let mut current = previous.clone();
+    current.id = "new".into();
+    current.execution_attempted_at = None;
+    let blocked = |other: &Proposal, item: &Proposal| {
+        let target = item.input.target.as_ref().unwrap();
+        prior_execution_exists(&[other.clone(), item.clone()], &item.id, target)
+    };
+    current.input.seasons = Some(vec![3]);
+    assert!(!blocked(&previous, &current));
+    current.input.seasons = Some(vec![2, 3]);
+    assert!(blocked(&previous, &current));
+    previous.input.seasons = None;
+    assert!(blocked(&previous, &current));
 }

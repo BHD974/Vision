@@ -1,5 +1,6 @@
+use super::{qbittorrent, transmission, TransferAvailability, TransferSummary};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,13 +35,22 @@ pub(super) struct Correlation {
 }
 
 /// Returns a canonical torrent hash, rejecting URLs, GUIDs and malformed values.
-fn canonical_hash(text: &str) -> Option<String> {
+pub(crate) fn canonical_hash(text: &str) -> Option<String> {
     let hash = text.trim();
     if (hash.len() == 40 || hash.len() == 64) && hash.bytes().all(|c| c.is_ascii_hexdigit()) {
         Some(hash.to_ascii_lowercase())
     } else {
         None
     }
+}
+
+/// Counts native identifiers independently of hash validity.
+pub(super) fn native_id_counts(items: &[RdtIdentity]) -> HashMap<&str, usize> {
+    let mut counts = HashMap::new();
+    for item in items {
+        *counts.entry(item.torrent_id.as_str()).or_default() += 1;
+    }
+    counts
 }
 
 /// Resolves only a unique cross-service content hash; titles and categories are never identities.
@@ -56,6 +66,7 @@ pub(super) fn correlate_sources(
     sources: &[(&'static str, &[QueueIdentity])],
     rdt: &[RdtIdentity],
 ) -> Vec<Correlation> {
+    let native_counts = native_id_counts(rdt);
     let mut by_hash: HashMap<String, Vec<&str>> = HashMap::new();
     for item in rdt {
         if let Some(hash) = item.hash.as_deref().and_then(canonical_hash) {
@@ -79,8 +90,10 @@ pub(super) fn correlate_sources(
                 }
                 None => (CorrelationState::Unmatched, None),
                 Some(hash) => match by_hash.get(&hash).map(Vec::as_slice) {
-                    Some([id]) => (CorrelationState::Matched, Some((*id).to_owned())),
-                    Some(ids) if ids.len() > 1 => (CorrelationState::Ambiguous, None),
+                    Some([id]) if !id.is_empty() && native_counts.get(id) == Some(&1) => {
+                        (CorrelationState::Matched, Some((*id).to_owned()))
+                    }
+                    Some(ids) if !ids.is_empty() => (CorrelationState::Ambiguous, None),
                     Some(_) | None => (CorrelationState::Unmatched, None),
                 },
             };
@@ -93,6 +106,57 @@ pub(super) fn correlate_sources(
         }
     }
     result
+}
+
+/// Withholds RDT matches when another native client has the hash or is unavailable.
+pub(super) fn blocked_rdt_ids<'a>(
+    rdt: &'a [RdtIdentity],
+    qb: &TransferSummary<qbittorrent::Torrent>,
+    tr: &TransferSummary<transmission::Torrent>,
+) -> HashSet<&'a str> {
+    let complete = !matches!(qb.state, TransferAvailability::Unavailable)
+        && !matches!(tr.state, TransferAvailability::Unavailable);
+    blocked_ids(
+        rdt,
+        complete,
+        qb.items
+            .iter()
+            .map(|item| item.hash.as_deref())
+            .chain(tr.items.iter().map(|item| item.hash.as_deref())),
+    )
+}
+
+fn blocked_ids<'a, 'b>(
+    rdt: &'a [RdtIdentity],
+    complete: bool,
+    external: impl Iterator<Item = Option<&'b str>>,
+) -> HashSet<&'a str> {
+    let hashes: HashSet<_> = external.flatten().filter_map(canonical_hash).collect();
+    rdt.iter()
+        .filter(|item| {
+            !complete
+                || item
+                    .hash
+                    .as_deref()
+                    .and_then(canonical_hash)
+                    .is_some_and(|hash| hashes.contains(&hash))
+        })
+        .map(|item| item.torrent_id.as_str())
+        .collect()
+}
+
+/// Preserves independently observed rows while withholding ambiguous matches.
+pub(super) fn withhold(links: &mut [Correlation], blocked: &HashSet<&str>) {
+    for link in links {
+        if link
+            .torrent_id
+            .as_deref()
+            .is_some_and(|id| blocked.contains(id))
+        {
+            link.state = CorrelationState::Ambiguous;
+            link.torrent_id = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -152,6 +216,20 @@ mod tests {
     }
 
     #[test]
+    fn repeated_native_id_never_selects_one_of_two_distinct_hashes() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let data = correlate(
+            &[queue(1, Some(&a)), queue(2, Some(&b))],
+            &[],
+            &[transfer("same", Some(&a)), transfer("same", Some(&b))],
+        );
+        assert!(data
+            .iter()
+            .all(|row| row.state == CorrelationState::Ambiguous && row.torrent_id.is_none()));
+    }
+
+    #[test]
     fn magnets_urls_and_guid_like_ids_are_not_torrent_hashes() {
         let data = correlate(
             &[
@@ -196,6 +274,27 @@ mod tests {
             &[transfer("one", Some(&hash)), transfer("two", Some(&hash))],
         );
         assert_eq!(data[0].state, CorrelationState::Ambiguous);
+    }
+
+    #[test]
+    fn cross_client_collision_and_outage_withhold_only_eligible_matches() {
+        let a = "a".repeat(40);
+        let b = "b".repeat(40);
+        let current = [transfer("one", Some(&a)), transfer("two", Some(&b))];
+        let rows = [queue(1, Some(&a)), queue(2, Some(&b))];
+        let uppercase = a.to_ascii_uppercase();
+        let blocked = blocked_ids(&current, true, [Some(uppercase.as_str())].into_iter());
+        let mut links = correlate(&rows, &[], &current);
+        withhold(&mut links, &blocked);
+        assert_eq!(links[0].state, CorrelationState::Ambiguous);
+        assert!(links[0].torrent_id.is_none());
+        assert_eq!(links[1].state, CorrelationState::Matched);
+        let blocked = blocked_ids(&current, false, std::iter::empty());
+        withhold(&mut links, &blocked);
+        assert!(links
+            .iter()
+            .all(|link| link.state == CorrelationState::Ambiguous && link.torrent_id.is_none()));
+        assert!(blocked_ids(&current, true, std::iter::empty()).is_empty());
     }
 
     #[test]

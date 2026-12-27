@@ -1,14 +1,17 @@
-# Vision — Docker installation
+# Vision — Installation and upgrade
 
-Install Docker Engine and Docker Compose. Create a private `.env` file containing `ARR_MANAGER_ACCESS_TOKEN` set to a unique random secret of at least 32 characters. Keep this secret unchanged across updates; it protects encrypted configuration.
+Use the public image and a trusted Docker host with persistent configuration.
+Create an untracked .env containing a unique ARR_MANAGER_ACCESS_TOKEN of at
+least 32 characters. Preserve this secret across upgrades, separately from
+provider credentials. Run docker compose pull, then docker compose up -d.
+Check /health and configure the administrator and providers in the dashboard.
+Restrict the published port to a trusted network or use a correctly configured
+HTTPS reverse proxy. Do not mount media, NAS shares or Docker sockets.
 
-```bash
-mkdir -p config
-sudo chown 10001:10001 config
-chmod 700 config
-docker compose pull
-docker compose up -d
-curl http://127.0.0.1:8080/health
-```
-
-Open `http://SERVER_IP:8080` on a trusted network. Configure integrations in the interface. Restrict access with a firewall and use HTTPS for remote access. Do not mount media storage into Vision. Back up configuration and the original secret before updating. See [Portainer deployment](PORTAINER.md).
+Before updating, verify the intended image version and immutable digest,
+stop the application and back up the entire configuration. Preserve the
+deployment secret, permissions and provider identity bindings. Reconcile
+uncertain operations before upgrading; never retry an uncertain write.
+See [Portainer deployment](PORTAINER.md) and the
+[Infinity upgrade guide](docs/Infinity-2.1-upgrade.md).
+Public source availability does not itself imply image publication.

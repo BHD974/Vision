@@ -12,6 +12,8 @@ for(const [name,create,load] of [
  test(name+' ignores stale settings reads',async()=>{
   const nodes=new Map(),pending=[],oldDocument=global.document,oldFetch=global.fetch;
   global.document={getElementById(id){
+   // The settings-only fixture has no optional Plex collection disclosure.
+   if(id==='plex-collection-controls'||id==='plex-collection-content')return null;
    if(!nodes.has(id))nodes.set(id,{value:'',disabled:false,textContent:'',addEventListener(){}});
    return nodes.get(id);
   }};
@@ -27,3 +29,50 @@ for(const [name,create,load] of [
   }finally{global.document=oldDocument;global.fetch=oldFetch;}
  });
 }
+
+test('Plex historical controls load only on opening and discard a closed dialog reply',async()=>{
+ const oldDocument=global.document,oldFetch=global.fetch;
+ const nodes=new Map(),pending=[];
+ function node(){
+  return {value:'',disabled:false,textContent:'',open:false,isConnected:true,
+   children:[],listeners:new Map(),
+   addEventListener(name,fn){this.listeners.set(name,fn);},
+   replaceChildren(){for(const child of this.children)child.isConnected=false;this.children=[];},
+   prepend(child){this.children.unshift(child);},
+   append(child){this.children.push(child);},
+   querySelectorAll(){return [];},
+   fire(name){return this.listeners.get(name)?.();}
+  };
+ }
+ const disclosure=node(),root=node(),dialog=node();
+ disclosure.closest=selector=>{assert.equal(selector,'dialog');return dialog;};
+ nodes.set('plex-collection-controls',disclosure);
+ nodes.set('plex-collection-content',root);
+ global.document={createElement:()=>node(),getElementById(id){
+  if(!nodes.has(id))nodes.set(id,node());
+  return nodes.get(id);
+ }};
+ global.fetch=(url,options)=>new Promise(resolve=>pending.push({url,options,resolve}));
+ try{
+  createPlex(()=>true);
+  assert.equal(pending.length,0);
+  disclosure.fire('toggle');
+  assert.equal(pending.length,0);
+  dialog.open=true;
+  disclosure.open=true;
+  disclosure.fire('toggle');
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].url,'/api/plex/global-index');
+  assert.equal(pending[0].options.method,undefined);
+  assert.equal(root.children.length,1);
+  const oldPanel=root.children[0];
+  dialog.open=false;
+  dialog.fire('close');
+  assert.equal(disclosure.open,false);
+  assert.equal(root.children.length,0);
+  pending[0].resolve({ok:true,json:async()=>({phase:'scheduled'})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(oldPanel.children.length,0);
+  assert.equal(root.children.length,0);
+ }finally{global.document=oldDocument;global.fetch=oldFetch;}
+});

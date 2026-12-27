@@ -5,22 +5,7 @@ pub(super) async fn inspect(c: Shared) -> Vec<Value> {
     let (prowlarr, deezer) = tokio::join!(
         async {
             let settings = c.prowlarr.read().await.clone();
-            let configured = settings.is_some();
-            let ok = if let Some(settings) = settings {
-                tokio::time::timeout(
-                    LIMIT,
-                    crate::integration_settings::check_integration_connection(
-                        &c,
-                        &settings,
-                        Service::Prowlarr,
-                    ),
-                )
-                .await
-                .is_ok_and(|r| r.is_ok())
-            } else {
-                false
-            };
-            result("prowlarr", configured, configured, ok)
+            arr_status(&c, settings, Service::Prowlarr, "prowlarr").await
         },
         async {
             let configured = c.deezer.read().await.enabled;

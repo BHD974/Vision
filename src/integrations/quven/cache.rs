@@ -16,6 +16,7 @@ pub(super) struct CacheEntry {
     pub(super) body: Value,
     pub(super) etag: Option<String>,
     pub(super) fresh_until: Instant,
+    pub(super) checked_at: Instant,
 }
 
 struct CacheState {
@@ -107,12 +108,14 @@ impl QuvenCache {
         if state.entries.len() >= MAX_CACHE_ENTRIES && !state.entries.contains_key(&key) {
             state.entries.clear();
         }
+        let checked_at = Instant::now();
         state.entries.insert(
             key,
             CacheEntry {
                 body,
                 etag,
-                fresh_until: Instant::now() + ttl,
+                fresh_until: checked_at + ttl,
+                checked_at,
             },
         );
     }

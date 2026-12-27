@@ -13,11 +13,9 @@ use axum::{
     middleware::{self, Next},
     response::Response,
 };
-
 #[path = "app_security.rs"]
 mod app_security;
 use app_security::{check_origin, check_session, security_headers};
-
 fn public_routes() -> Router<Shared> {
     Router::new()
         .route("/", get(dashboard))
@@ -38,6 +36,7 @@ fn public_routes() -> Router<Shared> {
         .route("/web/i18n/:language", get(i18n_catalog))
         .route("/web/api.js", get(dashboard_api_js))
         .route("/web/js/dashboard.js", get(dashboard_module_js))
+        .route("/web/js/seerr-prefs.js", get(seerr_prefs_js))
         .route("/web/js/seerr.js", get(seerr_module_js))
         .route("/web/js/lidarr.js", get(lidarr_module_js))
         .route("/web/js/deezer.js", get(deezer_module_js))
@@ -50,6 +49,7 @@ fn public_routes() -> Router<Shared> {
         .route("/web/js/quality.js", get(quality_module_js))
         .route("/web/js/storage-sources.js", get(storage_sources_js))
         .route("/web/js/storage.js", get(storage_module_js))
+        .route("/web/js/recovery.js", get(media_routes::recovery_js))
         .route("/web/js/media-doctor.js", get(media_doctor_module_js))
         .route("/web/js/media-retention.js", get(media_retention_module_js))
         .route("/web/js/quven-retention.js", get(quven_retention_module_js))
@@ -87,7 +87,13 @@ fn public_routes() -> Router<Shared> {
         .route("/web/js/app-music-artwork.js", get(app_music_artwork_js))
         .route("/web/js/plex-history-artwork.js", get(plex_history_js))
         .route("/web/js/theme-studio.js", get(theme_studio_js))
+        .route("/web/js/memory.js", get(media_routes::memory_js))
+        .route("/web/js/timeline.js", get(media_routes::timeline_js))
         .route("/web/js/gateway.js", get(gateway_module_js))
+        .route(
+            "/web/js/jarvis-instructions.js",
+            get(jarvis_instructions_js),
+        )
         .route("/web/js/web-intelligence.js", get(web_intelligence_js))
         .route("/web/js/console.js", get(diagnostics::console_module_js))
         .route("/web/js/tab-refresh.js", get(tab_refresh_js))
@@ -105,7 +111,7 @@ fn public_routes() -> Router<Shared> {
         .route("/web/js/sonarr-analysis.js", get(sonarr_analysis_js))
         .route("/health", get(health))
         .route("/logo.png", get(logo))
-        .merge(media_routes::service_logos())
+        .merge(media_routes::bundled_assets())
         .route("/favicon.ico", get(favicon))
         .route("/api/account/status", get(account_status))
         .route("/api/account/register", post(register))
@@ -125,7 +131,23 @@ fn protected_routes(config: Shared) -> Router<Shared> {
         )
         .route(
             "/api/settings/gateway/keys/:id",
-            axum::routing::delete(gateway::admin::revoke_key),
+            axum::routing::delete(gateway::admin::revoke_key).patch(gateway::admin::update_key),
+        )
+        .route(
+            "/api/settings/gateway/keys/:id/rotate",
+            post(gateway::admin::rotate_key),
+        )
+        .route(
+            "/api/settings/gateway/instructions",
+            get(gateway::instructions::status).post(gateway::instructions::save),
+        )
+        .route(
+            "/api/settings/gateway/personal-profiles",
+            get(gateway::personal_identity::profiles),
+        )
+        .route(
+            "/api/settings/gateway/personal-identity",
+            get(gateway::personal_identity::status).post(gateway::personal_identity::save),
         )
         .route(
             "/api/settings/gateway/activity",
@@ -137,7 +159,11 @@ fn protected_routes(config: Shared) -> Router<Shared> {
         )
         .merge(diagnostics::routes())
         .merge(ui_preferences::routes())
-        .route("/api/approvals", get(gateway::approvals::list))
+        .merge(gateway::approvals::observation::routes())
+        .route(
+            "/api/approvals/:id/grab",
+            post(gateway::approvals::release::execute),
+        )
         .route(
             "/api/approvals/:id/preflight-arr",
             get(gateway::approvals::preflight_arr),
@@ -212,6 +238,14 @@ fn protected_routes(config: Shared) -> Router<Shared> {
             "/api/gotify/preferences",
             get(gotify::preferences_status).post(gotify::save_preferences),
         )
+        .route(
+            "/api/settings/notifications",
+            get(gotify::preferences_status).post(gotify::save_preferences),
+        )
+        .route(
+            "/api/settings/notifications/categories",
+            get(gotify::category_status).post(gotify::save_categories),
+        )
         .route("/api/settings/tdarr", get(tdarr::status).post(tdarr::save))
         .route("/api/settings/tdarr/test", post(tdarr::test))
         .route("/api/tdarr/server", get(tdarr::server))
@@ -241,7 +275,7 @@ fn protected_routes(config: Shared) -> Router<Shared> {
             "/api/quven/improvable/:library/:reason/:page",
             get(quven::improvable::list),
         )
-        .merge(media_routes::routes())
+        .merge(media_routes::routes(config.clone()))
         .route("/api/monitoring/samples", get(monitoring::samples))
         .route("/api/monitoring/analytics", get(monitoring::analytics))
         .route(
@@ -356,7 +390,6 @@ fn protected_routes(config: Shared) -> Router<Shared> {
         .route_layer(middleware::from_fn_with_state(config, check_session))
         .route_layer(middleware::from_fn(check_origin))
 }
-
 /// Constructs the HTTP router with the supplied application state.
 pub(super) fn build_router(config: Shared) -> Router {
     public_routes()

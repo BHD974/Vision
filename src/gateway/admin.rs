@@ -53,6 +53,88 @@ fn valid_key_label(label: &str) -> bool {
     !label.is_empty() && label.chars().count() <= 60 && !label.chars().any(char::is_control)
 }
 
+fn validated_scopes(scopes: Vec<String>) -> Result<Vec<String>, ApiError> {
+    if scopes.len() > SCOPES.len() {
+        return Err(error(StatusCode::BAD_REQUEST, "Too many permissions"));
+    }
+    let mut scopes = scopes;
+    scopes.sort();
+    scopes.dedup();
+    if scopes.is_empty() || scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Permission Gateway inconnue",
+        ));
+    }
+    Ok(scopes)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UpdateKey {
+    label: String,
+    scopes: Vec<String>,
+}
+
+/// Updates only the selected assistant; no token material is returned.
+pub(crate) async fn update_key(
+    State(c): State<Shared>,
+    Path(id): Path<String>,
+    Json(input): Json<UpdateKey>,
+) -> Result<Json<Value>, ApiError> {
+    let label = input.label.trim();
+    if !valid_key_label(label) {
+        return Err(error(StatusCode::BAD_REQUEST, "Invalid assistant label"));
+    }
+    let scopes = validated_scopes(input.scopes)?;
+    let _guard = c.gateway.update_lock.lock().await;
+    let mut settings = c.gateway.settings.read().await.clone();
+    let key = settings
+        .keys
+        .iter_mut()
+        .find(|key| key.id == id && !key.revoked)
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "Clé Gateway introuvable"))?;
+    key.label = label.to_owned();
+    key.scopes = scopes;
+    c.gateway.persist(settings.clone()).await?;
+    Ok(Json(public_settings(&settings)))
+}
+
+fn generate_key() -> (String, String, String) {
+    let mut random = [0u8; 32];
+    OsRng.fill_bytes(&mut random);
+    let token = format!(
+        "agw_{}",
+        random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    );
+    let hash = digest_token(&token);
+    let id = hash[..16].to_owned();
+    (token, hash, id)
+}
+
+/// Rotates a credential without changing the assistant identity or permissions.
+pub(crate) async fn rotate_key(
+    State(c): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let _guard = c.gateway.update_lock.lock().await;
+    let mut settings = c.gateway.settings.read().await.clone();
+    let key = settings
+        .keys
+        .iter_mut()
+        .find(|key| key.id == id && !key.revoked)
+        .ok_or_else(|| error(StatusCode::NOT_FOUND, "Clé Gateway introuvable"))?;
+    let (token, hash, _) = generate_key();
+    key.token_sha256 = hash;
+    c.gateway.persist(settings.clone()).await?;
+    Ok(Json(
+        json!({"key":token,"id":id,"settings":public_settings(&settings)}),
+    ))
+}
+
 /// Creates a random scoped key. The plaintext is returned exactly once.
 pub(crate) async fn create_key(
     State(c): State<Shared>,
@@ -65,15 +147,7 @@ pub(crate) async fn create_key(
             "Nom ou permissions Gateway invalides",
         ));
     }
-    let mut scopes = input.scopes;
-    scopes.sort();
-    scopes.dedup();
-    if scopes.is_empty() || scopes.iter().any(|scope| !SCOPES.contains(&scope.as_str())) {
-        return Err(error(
-            StatusCode::BAD_REQUEST,
-            "Permission Gateway inconnue",
-        ));
-    }
+    let scopes = validated_scopes(input.scopes)?;
     let _guard = c.gateway.update_lock.lock().await;
     let mut settings = c.gateway.settings.read().await.clone();
     if settings.keys.iter().filter(|key| !key.revoked).count() >= 16 {
@@ -82,17 +156,7 @@ pub(crate) async fn create_key(
             "Nombre maximal de clés atteint",
         ));
     }
-    let mut random = [0u8; 32];
-    OsRng.fill_bytes(&mut random);
-    let token = format!(
-        "agw_{}",
-        random
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    );
-    let hash = digest_token(&token);
-    let id = hash[..16].to_owned();
+    let (token, hash, id) = generate_key();
     settings.keys.retain(|key| !key.revoked);
     settings.keys.push(GatewayKey {
         id: id.clone(),
@@ -122,13 +186,21 @@ pub(crate) async fn revoke_key(
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "Clé Gateway introuvable"))?;
     key.revoked = true;
     c.gateway.persist(settings.clone()).await?;
+    let tag = digest_token(&id);
+    tracing::info!(origin = &tag[..16], "Gateway origin revoked");
     Ok(Json(public_settings(&settings)))
 }
 
 /// Returns at most fifty scoped request records, excluding IP addresses and tokens.
 pub(crate) async fn activity(State(c): State<Shared>) -> Json<Value> {
     let events = c.gateway.activity.lock().await.clone();
-    Json(json!({"events":events.into_iter().rev().collect::<Vec<_>>()}))
+    let metrics = c.gateway.metrics.lock().await.snapshot();
+    let settings = c.gateway.settings.read().await.clone();
+    let mcp = c.gateway.diagnostics.lock().await.snapshot(&settings);
+    Json(json!({
+        "events":events.into_iter().rev().collect::<Vec<_>>(),
+        "metrics":metrics,"mcp":mcp
+    }))
 }
 
 #[cfg(test)]
@@ -142,6 +214,16 @@ mod tests {
         assert!(!valid_key_label(&"x".repeat(61)));
         assert!(valid_key_label("Local Gateway"));
         assert!(valid_key_label(&"x".repeat(60)));
+    }
+
+    #[test]
+    fn assistant_permissions_are_validated_and_deduplicated() {
+        assert_eq!(
+            validated_scopes(vec!["status".into(), "status".into()]).unwrap(),
+            vec!["status".to_owned()]
+        );
+        assert!(validated_scopes(vec![]).is_err());
+        assert!(validated_scopes(vec!["execute".into()]).is_err());
     }
 
     #[test]

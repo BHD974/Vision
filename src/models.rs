@@ -9,7 +9,8 @@ pub(super) struct RadarrSettings {
     pub(super) url: String,
     pub(super) api_key: String,
 }
-pub(super) struct Config {
+/// Server-owned state; fields remain internal to the application.
+pub struct Config {
     pub(super) network_policy: NetworkPolicy,
     pub(super) theme_dir: PathBuf,
     pub(super) gateway: crate::gateway::GatewayState,
@@ -50,6 +51,13 @@ pub(super) struct Config {
     pub(super) tdarr_cache: crate::tdarr::cache::StatisticsCache,
     pub(super) quven_cache: crate::quven::cache::QuvenCache,
     pub(super) quality_lock: tokio::sync::Mutex<()>,
+    /// Admission limit for detached DSM File Station capacity reads.
+    pub(super) dsm_capacity_slots: Arc<tokio::sync::Semaphore>,
+    /// Allows only one pending Unraid credential replacement.
+    pub(super) unraid_save_slots: Arc<tokio::sync::Semaphore>,
+    /// Serializes TrueNAS capacity reads and credential replacements.
+    pub(super) truenas_save_slots: Arc<tokio::sync::Semaphore>,
+    pub(super) nas_monitor_lock: tokio::sync::Mutex<()>,
     pub(super) movie_candidate_cache:
         tokio::sync::Mutex<Option<crate::plex::matching::CandidateCache>>,
     pub(super) series_candidate_cache:

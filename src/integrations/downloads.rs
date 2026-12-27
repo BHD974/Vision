@@ -7,21 +7,31 @@ use crate::{
 use axum::{extract::State, http::StatusCode, Json};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-
 #[path = "downloads/association.rs"]
 mod association;
 #[path = "downloads/correlation.rs"]
 mod correlation;
+pub(crate) use correlation::canonical_hash;
 #[path = "downloads/download_station.rs"]
 pub(crate) mod download_station;
+#[path = "downloads/episode_identity.rs"]
+mod episode_identity;
 #[path = "downloads/history.rs"]
 mod history;
+#[path = "downloads/nas_monitor.rs"]
+pub(crate) mod nas_monitor;
+#[path = "downloads/observed.rs"]
+pub(crate) mod observed;
 #[path = "downloads/qbittorrent.rs"]
 pub(crate) mod qbittorrent;
 #[path = "downloads/remote.rs"]
 pub(crate) mod remote;
 #[path = "downloads/transmission.rs"]
 pub(crate) mod transmission;
+#[path = "downloads/truenas.rs"]
+pub(crate) mod truenas;
+#[path = "downloads/unraid.rs"]
+pub(crate) mod unraid;
 #[path = "downloads/whisparr.rs"]
 pub(crate) mod whisparr;
 use correlation::{correlate, correlate_sources, Correlation, QueueIdentity, RdtIdentity};
@@ -100,6 +110,7 @@ async fn read_queue(
     let client = ArrClient::new(settings, c.network_policy).await?;
     let mut items = Vec::new();
     let mut seen = HashSet::new();
+    let mut duplicates = HashSet::new();
     let mut total = None;
     let mut consistent = true;
     for page in 1..=MAX_PAGES {
@@ -136,6 +147,7 @@ async fn read_queue(
         let count = data.records.len() as u64;
         for mut item in data.records {
             if item.id == 0 || !seen.insert(item.id) {
+                duplicates.insert(item.id);
                 consistent = false;
                 continue;
             }
@@ -143,6 +155,7 @@ async fn read_queue(
             items.push(item);
         }
         if page * PAGE_SIZE >= data.total_records || count < PAGE_SIZE {
+            items.retain(|item| !duplicates.contains(&item.id));
             let complete = consistent && items.len() as u64 == data.total_records;
             return Ok(QueueSnapshot {
                 source,
@@ -156,6 +169,7 @@ async fn read_queue(
             });
         }
     }
+    items.retain(|item| !duplicates.contains(&item.id));
     Ok(QueueSnapshot {
         source,
         availability: Availability::Partial,
@@ -244,12 +258,12 @@ pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
     let prowlarr_settings = c.prowlarr.read().await.clone();
     let (
         radarr,
-        sonarr,
+        mut sonarr,
         whisparr,
         rdt,
         other_transfers,
         radarr_history,
-        sonarr_history,
+        mut sonarr_history,
         prowlarr_history,
     ) = tokio::join!(
         snapshot(&c, radarr_settings.clone(), Source::Radarr),
@@ -264,15 +278,21 @@ pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
             )
         },
         history::read(&c, radarr_settings, "radarr"),
-        history::read(&c, sonarr_settings, "sonarr"),
+        history::read(&c, sonarr_settings.clone(), "sonarr"),
         history::read(&c, prowlarr_settings, "prowlarr")
     );
-    let (rdt_state, rdt_items) = match rdt {
-        Ok(Some(items)) => (TransferAvailability::Ok, items),
-        Ok(None) => (TransferAvailability::Unconfigured, Vec::new()),
-        Err(_) => (TransferAvailability::Unavailable, Vec::new()),
-    };
-    let rdt_identifiers: Vec<RdtIdentity> = rdt_items
+    episode_identity::resolve(
+        &c,
+        sonarr_settings.as_ref(),
+        &mut sonarr,
+        &mut sonarr_history,
+    )
+    .await;
+    let rdt = TransferSummary::from_result(rdt);
+    let qbittorrent = TransferSummary::from_result(other_transfers.0);
+    let transmission = TransferSummary::from_result(other_transfers.1);
+    let rdt_identifiers: Vec<RdtIdentity> = rdt
+        .items
         .iter()
         .map(|item| RdtIdentity {
             torrent_id: item.torrent_id.clone(),
@@ -289,7 +309,7 @@ pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
             })
             .collect::<Vec<_>>()
     };
-    let correlations = if matches!(rdt_state, TransferAvailability::Ok) {
+    let mut correlations = if matches!(rdt.state, TransferAvailability::Ok) {
         correlate_sources(
             &[
                 ("radarr", &identity(&radarr)),
@@ -311,11 +331,14 @@ pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
             })
             .collect::<Vec<_>>()
     };
-    let history_correlations = correlate(
+    let mut history_correlations = correlate(
         &history_identity(&radarr_history),
         &history_identity(&sonarr_history),
         &rdt_identifiers,
     );
+    let blocked = correlation::blocked_rdt_ids(&rdt_identifiers, &qbittorrent, &transmission);
+    correlation::withhold(&mut correlations, &blocked);
+    correlation::withhold(&mut history_correlations, &blocked);
     let poster_associations = association::remember(
         &c,
         &rdt_identifiers,
@@ -325,19 +348,17 @@ pub(crate) async fn center(State(c): State<Shared>) -> Json<impl Serialize> {
         &sonarr,
         &radarr_history,
         &sonarr_history,
+        &blocked,
     )
     .await;
     Json(CenterSnapshot {
         radarr,
         sonarr,
         whisparr,
-        qbittorrent: TransferSummary::from_result(other_transfers.0),
-        transmission: TransferSummary::from_result(other_transfers.1),
+        qbittorrent,
+        transmission,
         download_station: other_transfers.2,
-        rdt: TransferSummary {
-            state: rdt_state,
-            items: rdt_items,
-        },
+        rdt,
         correlations,
         history_correlations,
         poster_associations,

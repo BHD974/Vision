@@ -1,7 +1,7 @@
 import { apiFetch } from '../api.js';
 import {translate as tr} from './i18n.js';
 
-export function settingsTabForHash(hash,authGate=false){return authGate||hash==='#compte'?'compte':hash==='#options'?'options':hash==='#modules'?'modules':hash==='#console'?'console':hash==='#languages'?'languages':'integrations';}
+export function settingsTabForHash(hash,authGate=false){return authGate||hash==='#compte'?'compte':hash==='#options'?'options':hash==='#modules'?'modules':hash==='#console'?'console':hash==='#jarvis'?'jarvis':hash==='#notifications'?'notifications':hash==='#languages'?'languages':'integrations';}
 export function shouldRefreshSettings(hash,authGate=false){
  return !authGate&&['#parametres','#integrations'].includes(hash);
 }
@@ -9,30 +9,30 @@ export function shouldReturnToDashboard(path,hash,authenticated){
  return authenticated&&hash==='#compte'&&['/api/account/login','/api/account/register'].includes(path);
 }
 export function isPageVisible(page,name,selected){
- const settings=['parametres','integrations','compte','options','modules','console','languages'].includes(name);
+ const settings=['parametres','integrations','compte','options','modules','console','languages','notifications','jarvis'].includes(name);
  if(page==='parametres')return settings;
- if(['integrations','compte','options','modules','console','languages'].includes(page))return settings&&page===selected;
+ if(['integrations','compte','options','modules','console','languages','notifications','jarvis'].includes(page))return settings&&page===selected;
  return page===name;
 }
 
 export function createAccount({onAuthenticated,onUnauthenticated}){
 
-const pageNames={dashboard:'Tableau de bord',bibliotheque:'Films',series:'Séries',libraries:'Bibliothèques',storage:'Stockage',doctor:'Media Doctor',downloads:'Téléchargements',demandes:'Demandes',discovery:'Suggestions',approbations:'Approbations',musique:'Musique',monitoring:'Monitoring',historique:'Historique',parametres:'Paramètres',integrations:'Paramètres',compte:'Paramètres',options:'Paramètres',modules:'Paramètres',console:'Paramètres',languages:'Paramètres'};
+const pageNames={dashboard:'Tableau de bord',bibliotheque:'Films',series:'Séries',libraries:'Bibliothèques',storage:'Stockage',doctor:'Media Doctor',downloads:'Téléchargements',demandes:'Demandes',discovery:'Suggestions',approbations:'Approbations',musique:'Musique',monitoring:'Monitoring',historique:'Historique',parametres:'Paramètres',integrations:'Paramètres',compte:'Paramètres',options:'Paramètres',modules:'Paramètres',console:'Paramètres',languages:'Paramètres',notifications:'Paramètres',jarvis:'Paramètres'};
 let translate=null;
 const pageKeys={dashboard:'nav.dashboard',bibliotheque:'nav.movies',series:'nav.series',libraries:'nav.libraries',storage:'nav.storage',downloads:'nav.downloads',demandes:'nav.requests',discovery:'nav.discovery',approbations:'nav.approvals',musique:'nav.music',historique:'nav.history'};
 function updatePageTitle(){
  const name=document.body.classList.contains('auth-gate')?'compte':(Object.hasOwn(pageNames,location.hash.slice(1))?location.hash.slice(1):'dashboard');
- const settings=['parametres','integrations','compte','options','modules','console','languages'].includes(name);
+ const settings=['parametres','integrations','compte','options','modules','console','languages','notifications','jarvis'].includes(name);
  const title=translate&&(settings||pageKeys[name])?translate(settings?'settings.title':pageKeys[name]):pageNames[name];document.getElementById('page-title').textContent=title;document.title='ARR Manager — '+title;
 }
 document.addEventListener('vision:language',event=>{translate=event.detail;updatePageTitle();});
 function showPage(){
  const name=document.body.classList.contains('auth-gate')?'compte':(Object.hasOwn(pageNames,location.hash.slice(1))?location.hash.slice(1):'dashboard');
- const settings=['parametres','integrations','compte','options','modules','console','languages'].includes(name);
+ const settings=['parametres','integrations','compte','options','modules','console','languages','notifications','jarvis'].includes(name);
  const selected=settingsTabForHash(location.hash,document.body.classList.contains('auth-gate'));
  document.querySelectorAll('[data-page]').forEach(el=>el.hidden=!isPageVisible(el.dataset.page,name,selected));
  document.querySelectorAll('.nav').forEach(el=>{const active=el.getAttribute('href')==='#'+(settings?'parametres':name);el.classList.toggle('active',active);if(active)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');});
- for(const tab of ['integrations','compte','options','modules','console','languages']){
+ for(const tab of ['integrations','compte','options','modules','console','languages','notifications','jarvis']){
   const link=document.getElementById('settings-tab-'+tab);
   const active=settings&&selected===tab;
   link.classList.toggle('active',active);

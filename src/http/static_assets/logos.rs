@@ -41,3 +41,6 @@ service_logo_handler!(service_logo_portainer, "../../service-logos/portainer.png
 service_logo_handler!(service_logo_deezer, "../../service-logos/deezer.png");
 service_logo_handler!(service_logo_jellyfin, "../../service-logos/jellyfin.png");
 service_logo_handler!(service_logo_whisparr, "../../service-logos/whisparr.png");
+service_logo_handler!(service_logo_synology, "../../service-logos/synology.png");
+service_logo_handler!(service_logo_unraid, "../../service-logos/unraid.png");
+service_logo_handler!(service_logo_truenas, "../../service-logos/truenas.png");

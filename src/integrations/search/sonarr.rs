@@ -92,8 +92,8 @@ pub(crate) async fn sonarr_episode_releases(
         .await
         .clone()
         .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Sonarr non configuré"))?;
-    let arr_client = ArrClient::new(&settings, c.network_policy).await?;
-    let episode: Value = arr_client
+    let client = ArrClient::new(&settings, c.network_policy).await?;
+    let episode: Value = client
         .get_json_with_status(
             &format!("/api/v3/episode/{episode_id}"),
             ReadErrors {
@@ -104,7 +104,6 @@ pub(crate) async fn sonarr_episode_releases(
             StatusCode::NOT_FOUND,
         )
         .await?;
-    let client = ArrClient::new(&settings, c.network_policy).await?;
     if episode.get("id").and_then(Value::as_u64) != Some(episode_id)
         || episode.get("seriesId").and_then(Value::as_u64) != Some(series_id)
     {
@@ -191,10 +190,17 @@ pub(crate) async fn sonarr_episode_releases(
             "Format des résultats Sonarr inattendu",
         )
     })?;
+    let counts = crate::release_validation::grab_identity_counts(entries);
     let releases:Vec<Value>=entries.iter().take(150).map(|r|{
         let grab_available=sonarr_grab_allowed(&value,r,series_id,episode_id,
             episode_requires_explicit_association(&episode));
         json!({
+        "delegationIdentityMatches":crate::release_validation::identity::matches(r,series_id,episode_id)
+            && crate::release_validation::identity::matches_episode_numbers(r,&episode),
+        "comparisonEligible":crate::release_validation::unique_candidate(&counts,r)
+            && crate::release_validation::sonarr_release_matches_episode(r,series_id,episode_id,
+                episode_requires_explicit_association(&episode))
+            && !crate::prowlarr_verification::has_zero_seed_torrent(r),
         "source":"sonarr","grabAvailable":grab_available,"title":r.get("title"),"quality":r.pointer("/quality/quality/name"),
         "size":r.get("size"),"guid":r.get("guid"),"indexerId":r.get("indexerId"),
         "indexer":r.get("indexer"),"seeders":r.get("seeders"),"peers":r.get("peers"),
@@ -225,8 +231,7 @@ pub(crate) async fn sonarr_season_releases(
         .clone()
         .ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "Sonarr non configuré"))?;
     let client = ArrClient::new(&settings, c.network_policy).await?;
-    let arr_client = ArrClient::new(&settings, c.network_policy).await?;
-    let series: Value = arr_client
+    let series: Value = client
         .get_json_with_status(
             &format!("/api/v3/series/{series_id}"),
             ReadErrors {

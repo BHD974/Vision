@@ -4,6 +4,7 @@ use crate::{
     models::{RadarrSettings, Shared},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 const HISTORY_LIMIT: usize = 50;
 
@@ -16,11 +17,11 @@ pub(super) struct Event {
     source_title: Option<String>,
     pub(super) movie_id: Option<u64>,
     pub(super) series_id: Option<u64>,
-    episode_id: Option<u64>,
+    pub(super) episode_id: Option<u64>,
     #[serde(skip_serializing)]
     pub(super) download_id: Option<String>,
     #[serde(default)]
-    import_confirmed: bool,
+    pub(super) import_confirmed: bool,
 }
 
 #[derive(Deserialize)]
@@ -30,8 +31,8 @@ struct Page {
 
 #[derive(Serialize)]
 pub(super) struct History {
-    source: &'static str,
-    availability: Availability,
+    pub(super) source: &'static str,
+    pub(super) availability: Availability,
     pub(super) items: Vec<Event>,
 }
 
@@ -77,16 +78,25 @@ pub(super) async fn read(
         if page.records.len() > HISTORY_LIMIT {
             return result;
         }
-        result.availability = Availability::Ok;
+        let total = page.records.len();
+        let mut counts = HashMap::new();
+        for event in &page.records {
+            *counts.entry(event.id).or_insert(0) += 1;
+        }
         result.items = page
             .records
             .into_iter()
-            .filter(|event| event.id > 0)
+            .filter(|event| event.id > 0 && counts.get(&event.id) == Some(&1))
             .map(|mut event| {
                 event.import_confirmed = confirms_import(source, &event);
                 event
             })
             .collect();
+        result.availability = if result.items.len() == total {
+            Availability::Ok
+        } else {
+            Availability::Partial
+        };
     }
     result
 }
@@ -114,6 +124,34 @@ fn confirms_import(source: &str, event: &Event) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn repeated_history_ids_are_excluded_from_partial_snapshot() {
+        use axum::{routing::get, Json, Router};
+
+        let app = Router::new().route(
+            "/api/v3/history",
+            get(|| async {
+                Json(json!({"records":[
+                    {"id":1,"movieId":7},
+                    {"id":1,"movieId":9},
+                    {"id":2,"movieId":8},
+                    {"id":0,"movieId":10}
+                ]}))
+            }),
+        );
+        let (url, provider) = crate::router_tests::test_server(app).await;
+        let c = crate::router_tests::test_state(&std::env::temp_dir());
+        let settings = RadarrSettings {
+            url,
+            api_key: "fixture".into(),
+        };
+        let report = read(&c, Some(settings), "radarr").await;
+        assert!(matches!(report.availability, Availability::Partial));
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].id, 2);
+        provider.abort();
+    }
 
     #[test]
     fn only_explicit_arr_import_event_confirms_import() {

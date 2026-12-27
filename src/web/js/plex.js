@@ -4,9 +4,138 @@ import { playbackRings, historyRow, renderHistory, libraryRow } from './dom.js';
 import { sharedMusicArtwork } from './app-music-artwork.js';
 import { plexHistoryFallback } from './plex-history-artwork.js';
 
+export async function globalPanel(list,current){
+ const panel=document.createElement('section');
+ panel.className='dash-service plex-ranking-wide';
+ list.prepend(panel);
+ const locale=currentLocale(),lang=locale.split('-')[0];
+ const t=(fr,en,es,it,de)=>({fr,en,es,it,de}[lang]||en);
+ const endpoint='/api/plex/global-index';
+ const title=t('Index global Plex','Plex global index','Índice global Plex','Indice globale Plex','Globaler Plex-Index');
+ const states={
+  disabled:t('Désactivé','Disabled','Desactivado','Disattivato','Deaktiviert'),
+  scheduled:t('Planifié','Scheduled','Programado','Pianificato','Geplant'),
+  running:t('Collecte en cours','Collecting','Recopilando','Raccolta in corso','Erfassung läuft'),
+  backoff:t('Nouvel essai différé','Retry delayed','Reintento aplazado','Nuovo tentativo rinviato','Wiederholung verzögert'),
+  paused:t('En pause','Paused','En pausa','In pausa','Pausiert'),
+  cancelled:t('Annulé','Cancelled','Cancelado','Annullato','Abgebrochen'),
+  finished:t('Parcours terminé · actualisation planifiée','Traversal finished · refresh scheduled','Recorrido terminado · actualización programada','Scansione terminata · aggiornamento pianificato','Durchlauf beendet · Aktualisierung geplant'),
+  failed:t('Arrêt sur erreur','Stopped on error','Error','Errore','Fehler')
+ };
+ const sources={
+  movie:t('Films','Movies','Películas','Film','Filme'),
+  series:t('Séries','Series','Series','Serie','Serien'),
+  episode:t('Épisodes','Episodes','Episodios','Episodi','Folgen'),
+  history:t('Historique','History','Historial','Cronologia','Verlauf')
+ };
+ const coverage={
+  pending:t('En attente','Pending','Pendiente','In attesa','Ausstehend'),
+  inProgress:t('En cours','In progress','En curso','In corso','In Bearbeitung'),
+  covered:t('Parcouru','Scanned','Recorrido','Scansionato','Erfasst'),
+  partial:t('Partiel','Partial','Parcial','Parziale','Teilweise'),
+  unavailable:t('Indisponible','Unavailable','No disponible','Non disponibile','Nicht verfügbar')
+ };
+ const errors={
+  rateLimited:t('Limite de requêtes Plex atteinte','Plex rate limit reached','Límite de Plex alcanzado','Limite Plex raggiunto','Plex-Anfragelimit erreicht'),
+  historyBoundaryChanged:t('Historique modifié, vérifier Plex','History changed, check Plex','Historial modificado, revisa Plex','Cronologia modificata, verifica Plex','Verlauf geändert, Plex prüfen'),
+  invalidSections:t('Inventaire incohérent','Inconsistent inventory','Inventario incoherente','Inventario incoerente','Inkonsistentes Inventar'),
+  sourceInterrupted:t('Source interrompue','Source interrupted','Fuente interrumpida','Fonte interrotta','Quelle unterbrochen'),
+  indexBusy:t('Index occupé','Index busy','Índice ocupado','Indice occupato','Index belegt'),
+  connectionChanged:t('Configuration modifiée','Configuration changed','Configuración modificada','Configurazione modificata','Konfiguration geändert')
+ };
+ const active=()=>current()&&panel.isConnected;
+ const element=(tag,text)=>{
+  const el=document.createElement(tag);el.textContent=text;panel.append(el);return el;
+ };
+ const date=value=>value?new Date(value*1000).toLocaleString(locale):'—';
+ const number=(label,value,min,max)=>{
+  const field=document.createElement('input');
+  field.type='number';field.min=String(min);field.max=String(max);field.value=String(value);field.required=true;
+  element('label',label+' ').append(field);
+  return field;
+ };
+ let pending=false;
+ async function update(command){
+  if(pending||!active())return;
+  pending=true;
+  const buttons=panel.querySelectorAll('button');
+  buttons.forEach(b=>b.disabled=true);
+  try{
+   const options={credentials:'same-origin',cache:'no-store'};
+   if(command)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(command)});
+   const response=await apiFetch(endpoint,options);
+   const data=await response.json();
+   if(!active())return;
+   if(!response.ok)throw Error();
+   render(data);
+  }catch{
+   if(active()){
+    panel.replaceChildren();element('strong',title);
+    element('span',t('Collecte indisponible','Collector unavailable','No disponible','Non disponibile','Nicht verfügbar'));
+    refresh();
+   }
+  }finally{pending=false;}
+ }
+ function button(label,command){
+  const b=element('button',label);b.type='button';b.addEventListener('click',()=>update(command));
+  return b;
+ }
+ function refresh(){button(t('Actualiser','Refresh','Actualizar','Aggiorna','Aktualisieren'));}
+ function render(data){
+  panel.replaceChildren();
+  const p=data.progress||{},phase=data.phase;
+  element('strong',title+' · '+(states[phase]||'—'));
+  const percent=Number.isFinite(p.progressPercent)?p.progressPercent.toLocaleString(locale,{maximumFractionDigits:1})+' %':t('Estimation indisponible','Estimate unavailable','Sin estimación','Stima non disponibile','Keine Schätzung');
+  element('span',percent+' · '+t('Dernier succès','Last success','Último éxito','Ultimo successo','Letzter Erfolg')+' '+date(data.lastSuccessAtUnix));
+  if(data.intervalSeconds&&data.pages){
+   const interval=t('Intervalle','Interval','Intervalo','Intervallo','Intervall');
+   const budget=t('Pages par passe','Pages per pass','Páginas por ciclo','Pagine per ciclo','Seiten pro Lauf');
+   element('span',interval+' '+data.intervalSeconds+' s · '+budget+' '+data.pages);
+  }
+  if(p.lastPageAtUnix)element('span',t('Dernière page','Last page','Última página','Ultima pagina','Letzte Seite')+' · '+date(p.lastPageAtUnix));
+  if(data.nextAtUnix)element('span',t('Prochaine passe au plus tôt','Earliest next pass','Próxima ejecución desde','Prossima scansione da','Nächster Lauf ab')+' '+date(data.nextAtUnix));
+  if(data.lastError)element('span',t('Dernière erreur','Last error','Último error','Ultimo errore','Letzter Fehler')+' · '+(errors[data.lastError]||t('Vérifier Plex et l’index','Check Plex and index','Revisar Plex e índice','Verifica Plex e indice','Plex und Index prüfen')));
+  if(p.coverageComplete===false)element('span',t('Couverture partielle','Partial coverage','Cobertura parcial','Copertura parziale','Unvollständige Abdeckung'));
+  for(const source of p.sourceCoverage||[]){
+   const library=source.library?' #'+source.library:'';
+   element('span',(sources[source.kind]||'—')+library+' · '+(source.rowsScanned??'?')+' / '+(source.reportedTotal??'?')+' · '+(coverage[source.state]||'—'));
+  }
+  if(['disabled','cancelled'].includes(phase)){
+   const seconds=number(t('Intervalle (s)','Interval (s)','Intervalo (s)','Intervallo (s)','Intervall (s)'),data.intervalSeconds||15,5,3600);
+   const pages=number(t('Pages par passe','Pages per pass','Páginas por ciclo','Pagine per ciclo','Seiten pro Lauf'),data.pages||8,1,48);
+   const start=element('button',t('Démarrer','Start','Iniciar','Avvia','Starten'));start.type='button';
+   start.addEventListener('click',()=>{
+    if(seconds.reportValidity()&&pages.reportValidity())return update({start:{intervalSeconds:seconds.valueAsNumber,pages:pages.valueAsNumber}});
+   });
+  }
+  if(['scheduled','running','backoff','finished'].includes(phase))button(t('Pause','Pause','Pausa','Pausa','Pause'),'pause');
+  if(['paused','failed'].includes(phase))button(t('Reprendre','Resume','Reanudar','Riprendi','Fortsetzen'),'resume');
+  if(['scheduled','running','backoff','finished','paused'].includes(phase))button(t('Annuler sans effacer','Cancel and keep data','Cancelar y conservar','Annulla e conserva','Abbrechen und behalten'),'cancel');
+  refresh();
+ }
+ await update();
+}
+
 export function createPlex(isAuthenticated){
 let plexStatsRequest=0, settingsGeneration=0, retentionGeneration=0;
 const settingsCurrent=g=>isAuthenticated()&&g===settingsGeneration;
+const collectionSettings=document.getElementById('plex-collection-controls');
+const collectionRoot=document.getElementById('plex-collection-content');
+const collectionDialog=collectionSettings?.closest('dialog');
+let collectionGeneration=0;
+function clearCollections(){
+ ++collectionGeneration;
+ if(collectionSettings)collectionSettings.open=false;
+ collectionRoot?.replaceChildren();
+}
+collectionSettings?.addEventListener('toggle',()=>{
+ const g=++collectionGeneration;
+ collectionRoot?.replaceChildren();
+ const current=()=>isAuthenticated()&&g===collectionGeneration&&collectionSettings.open&&collectionDialog?.open;
+ if(!collectionRoot||!current())return;
+ void globalPanel(collectionRoot,current);
+});
+collectionDialog?.addEventListener('close',clearCollections);
 async function loadPlexStats(){
  if(!isAuthenticated())return;
  const request=++plexStatsRequest;
@@ -233,6 +362,7 @@ document.getElementById('plex-save').addEventListener('click',()=>plexSettingsRe
 
 
 function clearPlexPrivateData(){
+ clearCollections();
  ++settingsGeneration;++retentionGeneration;
  for(const id of ['plex-url','plex-api','plex-test','plex-save','plex-retention-save'])document.getElementById(id).disabled=false;
  document.getElementById('plex-retention-feedback').textContent='';

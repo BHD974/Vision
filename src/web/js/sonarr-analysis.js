@@ -1,5 +1,5 @@
 import {translate as tr,currentLocale} from './i18n.js';
-import { combineMovieGroups, normalizeQualityText, qualityAssessment, visionScore, releaseVisionScore, compareVisionRelease, visionRecommendation } from './quality.js';
+import { combineMovieGroups, normalizeQualityText, qualityAssessment, visionScore, releaseVisionScore, compareVisionRelease, visionRecommendation, uncertainRelease } from './quality.js';
 
 function sonarrReleaseComparison(episode,file,groups,release,shared){
  if(!Array.isArray(groups)||!groups.length)return null;
@@ -22,9 +22,8 @@ function sonarrSeasonProjection(episodes,inventory,settings,series,release){
 }
 function sonarrReleaseRecommendation(episode,release,v){
  if(!v||v.shared||release.grabAvailable!==true||release.rejected!==false)return null;
- if(Array.isArray(release.rejections)&&release.rejections.length)return null;
+ if(uncertainRelease(release,v.candidate))return null;
  if(typeof release.guid!=='string'||!release.guid.trim()||!Number.isSafeInteger(release.indexerId)||release.indexerId<=0)return null;
- if(String(release.protocol||'').toLowerCase()==='torrent'&&(!Number.isFinite(release.seeders)||release.seeders<=0))return null;
  if(episode.hasFile===false){
   const aired=Date.parse(episode.airDateUtc||'');
   if(episode.monitored!==true||!Number.isFinite(aired)||aired>Date.now())return null;
@@ -72,7 +71,10 @@ function sonarrInventory(data,now=Date.now()){
  return {available,files,refs,state,summary};
 }
 function sonarrInventoryLabel(s){
- return tr('sonarr.analysis.inventory',"{present} disponible(s) · {missing} manquant(s) suivis et diffusés · {future} à venir · {unmonitored} non suivi(s) sans fichier · {unknown} indéterminé(s)",s)+(s.fileCount===null?tr('sonarr.analysis.filesUnavailable'," · Inventaire fichiers indisponible"):tr('sonarr.analysis.files'," · {count} fichier(s) associé(s) · {size} Gio",{count:s.fileCount,size:(s.bytes/1073741824).toLocaleString(currentLocale(),{minimumFractionDigits:2,maximumFractionDigits:2})})+(s.partial?tr('sonarr.analysis.partial'," (partiel)"):''));
+ return tr('sonarr.analysis.inventory',"{present} disponible(s) · {missing} manquant(s) suivis et diffusés · {future} à venir · {unmonitored} non suivi(s) sans fichier · {unknown} indéterminé(s)",s)+
+  (s.fileCount===null?tr('sonarr.analysis.filesUnavailable'," · Inventaire fichiers indisponible"):
+   tr('sonarr.analysis.files'," · {count} fichier(s) associé(s) · {size} Gio",{count:s.fileCount,size:(s.bytes/1073741824).toLocaleString(currentLocale(),{minimumFractionDigits:2,maximumFractionDigits:2})})+
+   (s.partial?tr('sonarr.analysis.partial'," (partiel)"):''));
 }
 function sonarrEpisodeAssessment(ep,file,groups){
  if(ep.hasFile!==true)return {status:'absent',vision:null};

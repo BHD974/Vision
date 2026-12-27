@@ -1,6 +1,6 @@
 import {translate as tr,currentLocale} from './i18n.js';
 import {renderHistory,safePoster,seerrArtworkPath,tmdbArtwork} from './dom.js';
-import {validQuvenPage,quvenRows,crossQuvenEvidence,quvenPlaybackEvidence,extendQuvenHistory,quvenHistoryNext,consolidateCatalogue} from './quven-retention.js';
+import {validQuvenPage,quvenRows,crossQuvenEvidence,quvenPlaybackEvidence,extendQuvenHistory,quvenHistoryNext,consolidateCatalogue,editionComparisons,editionNote} from './quven-retention.js';
 const PAGE_SIZE=50, MAX_LIBRARIES_PER_PASS=12;
 const validId=value=>/^[1-9][0-9]*$/.test(String(value??''))?String(value):null;
 const text=value=>typeof value==='string'?value.slice(0,250):'';
@@ -90,7 +90,9 @@ export function declaredSeriesSize(series){
 export function filterAudit(items,{status='all',size=0,age=0,sort='size',inactiveMonths=6}={}){
  const now=Math.floor(Date.now()/1000),seconds=age*30*86400;
  return items.filter(item=>
-  (status==='all'||(status==='inactive'?inactiveEvidence(item,inactiveMonths):status==='partial'?item.progress==='partial':status==='abandoned'?item.progress==='partial'&&inactiveEvidence(item,inactiveMonths):status==='complete'?item.progress==='complete':status==='zero_declared'&&item.type==='show'?item.progress==='zero_declared'&&item.watchStatus!=='observed':item.watchStatus===status))&&
+  (status==='all'||(status==='inactive'?inactiveEvidence(item,inactiveMonths):status==='partial'?item.progress==='partial':
+   status==='abandoned'?item.progress==='partial'&&inactiveEvidence(item,inactiveMonths):status==='complete'?item.progress==='complete':
+   status==='zero_declared'&&item.type==='show'?item.progress==='zero_declared'&&item.watchStatus!=='observed':item.watchStatus===status))&&
   (size===0||(item.size!==null&&item.size>=size*1e9))&&
   (age===0||(Number.isSafeInteger(item.addedAt)&&item.addedAt>0&&now-item.addedAt>=seconds)))
   .sort((a,b)=>sort==='title'?a.title.localeCompare(b.title,currentLocale()):
@@ -110,7 +112,7 @@ export function createMediaRetention(isAuthenticated,read){
  const artworkCache=new Map(), MAX_ARTWORK_LOOKUPS=40;
  let history=[],historyAvailable=false,historyOffset=0,historyBusy=false,movies=[];
  const historyNext=el('doctor-audit-history-next');
- let sources=[],sonarr=[],items=[],offsets=new Map(),seen=new Set(),expanded=false,incomplete=false;
+ let sources=[],sonarr=[],items=[],offsets=new Map(),seen=new Set(),ambiguous=new Set(),expanded=false,incomplete=false;
  const active=rev=>generation===rev&&isAuthenticated()&&location.hash==='#doctor';
  const key=source=>source.source+':'+source.id;
  const selectedQuven=()=>sources.some(source=>source.source==='quven'&&key(source)===library);
@@ -119,7 +121,7 @@ export function createMediaRetention(isAuthenticated,read){
  const quvenSources=()=>sources.filter(source=>source.source==='quven'&&(source.type===type||source.type==='unknown')&&(library==='all'||key(source)===library));
  const complete=()=>[...plexSources(),...quvenSources()].length>0&&[...plexSources(),...quvenSources()].every(source=>offsets.get(key(source))===null);
  function resetRecords(){
-  items=[];offsets.clear();seen.clear();expanded=false;incomplete=false;
+  items=[];offsets.clear();seen.clear();ambiguous.clear();expanded=false;incomplete=false;
  }
  function drawChips(){
   chips.replaceChildren();
@@ -170,6 +172,9 @@ export function createMediaRetention(isAuthenticated,read){
    item.watchStatus==='zero_declared'?'Compteur Plex : 0 · Quven inconnu':item.watchStatus==='observed'?tr("retention.plexDeclared","Lecture déclarée Plex"):
    'Compteur Plex inconnu · Quven inconnu';
   body.append(heading,meta,watch);
+  if(item.comparison){
+   const note=document.createElement('small');note.textContent=editionNote(item.comparison,currentLocale());body.append(note);
+  }
   const global=document.createElement('small');
   global.textContent=globalWatchEvidence(item,history)==='observed'?
    tr('media-retention.playbackSource',"Lecture établie sur {source}",{source:item.origin==='quven'||item.quvenObserved?'Quven':'Plex'}):tr('media-retention.display.overallViewingStatusUnknownPlexQuven',"Visionnage global inconnu (Plex + Quven)");
@@ -238,9 +243,10 @@ export function createMediaRetention(isAuthenticated,read){
   card.append(poster,body);return card;
  }
  function draw(){
+  const comparisons=editionComparisons(items,ambiguous);
   const derived=consolidateCatalogue(items.map(item=>{
    const evidence=item.origin==='quven'?quvenPlaybackEvidence({mediaId:item.id},item.type,quvenHistory):crossQuvenEvidence(item.externalIds,item.type,quvenHistory);
-   const row={...item,quvenObserved:evidence.watched,lastViewed:Math.max(historyEvidence(history,item.id,item.type).last??0,item.catalogLastViewed??0,evidence.last??0)||null};
+   const row={...item,comparison:item.origin==='quven'?null:comparisons.get(item.id),quvenObserved:evidence.watched,lastViewed:Math.max(historyEvidence(history,item.id,item.type).last??0,item.catalogLastViewed??0,evidence.last??0)||null};
    if(globalWatchEvidence(row,history)==='observed')row.watchStatus='observed';
    return row;
   }));
@@ -286,10 +292,11 @@ export function createMediaRetention(isAuthenticated,read){
     for(const entry of page.items){
      if(entry?.type!==type||!validId(entry.id))continue;
      const id=validId(entry.id);
-     if(seen.has(id))continue;
+     if(seen.has(id)){ambiguous.add(id);continue;}
      seen.add(id);
      const matched=type==='show'?matchSonarr(entry,sonarr):matchRadarr(entry,movies);
      items.push({id,externalIds:entry.externalIds,title:text(entry.title)||tr("retention.untitled","Média sans titre"),type,
+      edition:entry.edition,duration:entry.duration,media:type==='movie'?entry.media:null,
       sourceTitle:source.title,watchStatus:plexWatchStatus(entry.viewCount),
       progress:seriesProgress(entry.leafCount,entry.viewedLeafCount),
       total:entry.leafCount,viewed:entry.viewedLeafCount,

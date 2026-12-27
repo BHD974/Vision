@@ -3,6 +3,7 @@ import { createApprovals } from '/web/js/approvals.js';
 import { mountModuleVisibility, serverInterfacePreference } from '/web/js/module-visibility.js';
 import { createAccount } from '/web/js/account.js';
 import { mountThemeStudio } from '/web/js/theme-studio.js';
+import { mountJarvisInstructions } from '/web/js/jarvis-instructions.js';
 import { mountGateway } from '/web/js/gateway.js';
 import { mountWebIntelligence } from '/web/js/web-intelligence.js';
 import { createConsole } from '/web/js/console.js';
@@ -91,6 +92,7 @@ const languageSettings=mountLanguageSettings();
 const loadModuleVisibility=mountModuleVisibility();
 const refreshThemeAssets=mountThemeStudio();
 const gateway=mountGateway();
+const jarvisInstructions=mountJarvisInstructions();
 const webIntelligence=mountWebIntelligence();
 const consoleVision=createConsole(()=>isAuthenticated());
 enhanceRefreshButtons();
@@ -107,7 +109,7 @@ if(logo){
  if(logo.complete){if(logo.naturalWidth>0)showLogo();else showFallback();}
 }
 
-const account=createAccount({onAuthenticated:loadAuthenticated,onUnauthenticated:()=>{gateway?.clear();webIntelligence?.clear();consoleVision.clear();closeIntegrationDialogs();clearMonitoring();clearRadarrLibrary();clearSonarrLibrary();clearMovieDetails();closeReleasePanel();clearIntegrationProbe();clearIntegrationSettings();clearPlexPrivateData();clearJellyfinPrivateData();clearWhisparrPrivateData();clearQuvenPrivateData();clearSeerrPrivateData();clearLidarrPrivateData();clearDeezerPrivateData();clearTdarrPrivateData();clearGotifyPrivateData();clearApprovals();clearRdtPrivateData();clearQbittorrentPrivateData();clearDownloadStationPrivateData();clearTransmissionPrivateData();portainer.clear();clearDownloads();clearStorage();clearDoctor();clearDashboardActivity();clearIntelligence();clearDiscovery();tabRefresh.reset();}});
+const account=createAccount({onAuthenticated:loadAuthenticated,onUnauthenticated:()=>{gateway?.clear();jarvisInstructions.clear();webIntelligence?.clear();consoleVision.clear();closeIntegrationDialogs();clearMonitoring();clearRadarrLibrary();clearSonarrLibrary();clearMovieDetails();closeReleasePanel();clearIntegrationProbe();clearIntegrationSettings();clearPlexPrivateData();clearJellyfinPrivateData();clearWhisparrPrivateData();clearQuvenPrivateData();clearSeerrPrivateData();clearLidarrPrivateData();clearDeezerPrivateData();clearTdarrPrivateData();clearGotifyPrivateData();clearApprovals();clearRdtPrivateData();clearQbittorrentPrivateData();clearDownloadStationPrivateData();clearTransmissionPrivateData();portainer.clear();clearDownloads();clearStorage();clearDoctor();clearDashboardActivity();clearIntelligence();clearDiscovery();tabRefresh.reset();}});
 const isAuthenticated=account.isAuthenticated;
 const portainer=createPortainer(isAuthenticated);
 const {startMonitoring,clearMonitoring}=createMonitoring(isAuthenticated);
@@ -162,7 +164,9 @@ const tabRefresh=createTabRefresh(isAuthenticated,{
  musique:{lidarrSettings:loadLidarrSettingsStatus},
  monitoring:{plexStats:loadPlexStats,tdarr:refreshTdarr,portainer:portainer.refresh},
  parametres:integrationRefreshTasks,
- integrations:integrationRefreshTasks
+ integrations:integrationRefreshTasks,
+ jarvis:{instructions:jarvisInstructions.refresh},
+ notifications:{preferences:loadPreferences,deliveries:loadDeliveryStatus}
 },{
  cooldownMs:30000,
  cooldowns:{
@@ -187,7 +191,7 @@ window.addEventListener('focus',()=>{if(isAuthenticated())refreshInterfacePrefer
 function loadAuthenticated(){
  void languageSettings.load();
  refreshInterfacePreferences();
- if(location.hash==='#options'){void gateway?.refresh();void webIntelligence?.refresh();}
+ if(location.hash==='#jarvis'){void gateway?.refresh();void webIntelligence?.refresh();}
  void refreshThemeAssets();
  startMonitoring();loadDownloadsIfVisible();
  loadQualityObjectives();loadSonarrGlobalObjectives();loadMovieObjectives();loadLibraryObjectives();

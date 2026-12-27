@@ -47,6 +47,17 @@ async fn fake_servers(
             }),
         )
         .route(
+            "/api/v3/movie/2",
+            get(|| async {
+                Json(json!({
+                    "id":2,"title":"Après","year":2020,
+                    "overview":"épisode ".repeat(100),
+                    "images":[{"coverType":"poster",
+                        "remoteUrl":"https://image.tmdb.org/t/p/w500/demo.jpg"}]
+                }))
+            }),
+        )
+        .route(
             "/message",
             post({
                 let posts = posts.clone();
@@ -58,7 +69,15 @@ async fn fake_servers(
                             || body["title"] != "Vision · Nouveau film"
                             || !body["message"]
                                 .as_str()
-                                .is_some_and(|s| s.contains("Après"))
+                                .is_some_and(|s| {
+                                    s.contains("Après (2020)")
+                                        && s.contains("épisode…")
+                                        && s.contains("![Affiche](https://image.tmdb.org/t/p/w342/demo.jpg)")
+                                        && s.contains("[Affiche originale](https://image.tmdb.org/t/p/w500/demo.jpg)")
+                                        && !s.contains("[![")
+                                })
+                            || body["priority"] != settings().priority
+                            || body["extras"]["client::display"]["contentType"] != "text/markdown"
                         {
                             return (StatusCode::BAD_REQUEST, Json(json!({"id":0})));
                         }

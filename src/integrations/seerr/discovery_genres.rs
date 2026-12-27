@@ -24,6 +24,7 @@ fn record(evidence: &mut Evidence, kind: &str, id: u64, detail: &Value) {
 pub(super) async fn observed_genres(
     client: &ArrClient<'_>,
     seeds: &[(&str, u64)],
+    deadline: tokio::time::Instant,
 ) -> (Evidence, Vec<Value>, Vec<(String, u64, Value)>) {
     let mut collections = Vec::new();
     let mut details = Vec::new();
@@ -32,7 +33,6 @@ pub(super) async fn observed_genres(
     let mut seen = BTreeSet::new();
     // Bound the entire read-only evidence stage, including collection details.
     // Preserve successfully collected evidence on deadline expiration.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     for &(kind, id) in seeds.iter().take(MAX_SIMILAR_SEEDS) {
         if tokio::time::Instant::now() >= deadline {
             break;

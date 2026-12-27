@@ -19,7 +19,11 @@ test('ARR source switches and priority are exposed with optional music collectio
  const html=fs.readFileSync('src/dashboard.html','utf8');
  const js=fs.readFileSync('src/web/js/gotify.js','utf8');
  for(const source of ['radarr','sonarr','lidarr','upgrades','priority']) assert.ok(html.includes('id="gotify-pref-'+source+'"'));
- assert.match(html,/id="gotify-pref-lidarr" type="checkbox">/);
+ const lidarr=html.match(/<input\b(?=[^>]*\sid="gotify-pref-lidarr"(?:\s|\/?>))[^>]*>/)?.[0];
+ assert.ok(lidarr,'Lidarr input must exist');
+ assert.match(lidarr,/\stype="checkbox"(?:\s|\/?>)/);
+ assert.match(lidarr,/\srole="switch"(?:\s|\/?>)/);
+ assert.doesNotMatch(lidarr,/\schecked(?=\s|=|\/?>)/);
  assert.match(js,/lidarr:el\('gotify-pref-lidarr'\).checked/);
  assert.match(js,/\['radarr','sonarr','lidarr','upgrades'\].*\.checked = false/);
  assert.match(js,/notifyUpgrades:el\('gotify-pref-upgrades'\).checked/);

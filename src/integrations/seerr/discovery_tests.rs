@@ -211,3 +211,77 @@ fn observed_similarity_outranks_unrelated_trends_inside_each_category() {
     assert_eq!(result[0]["reason"], "observed_media_similarity");
     assert_eq!(result[3]["reason"], "provider_trending");
 }
+
+#[tokio::test]
+async fn recommendation_wave_preserves_order_and_isolates_failed_seed() {
+    use axum::{routing::get, Router};
+    use std::sync::Arc;
+    use tokio::sync::Barrier;
+    use tokio::time::{Duration, Instant};
+
+    let barrier = Arc::new(Barrier::new(3));
+    let app = Router::new().route(
+        "/api/v1/movie/:id/recommendations",
+        get(move |Path(id): Path<u64>| {
+            let barrier = barrier.clone();
+            async move {
+                barrier.wait().await;
+                if id == 2 {
+                    return Json(json!({"error":"private"}));
+                }
+                let row = json!({"id":id+10,"mediaType":"movie"});
+                Json(json!({"page":1,"totalPages":1,"results":[row]}))
+            }
+        }),
+    );
+    let (url, task) = crate::router_tests::test_server(app).await;
+    let settings = crate::models::RadarrSettings {
+        url,
+        api_key: "fixture".into(),
+    };
+    let config = crate::router_tests::test_state(&std::env::temp_dir());
+    let client = ArrClient::new(&settings, config.network_policy)
+        .await
+        .unwrap();
+    let seeds = [("movie", 1), ("movie", 2), ("movie", 3)];
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let (items, completed) = reads::related(&client, &seeds, deadline).await;
+    task.abort();
+    assert_eq!(completed, 2);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["discoverySeed"], 1);
+    assert_eq!(items[1]["discoverySeed"], 3);
+    assert!(!json!(items).to_string().contains("private"));
+}
+
+#[tokio::test]
+async fn stalled_trend_page_keeps_completed_results() {
+    use axum::{routing::get, Router};
+    use tokio::time::{Duration, Instant};
+
+    let app = Router::new().route(
+        "/api/v1/discover/trending",
+        get(|uri: axum::http::Uri| async move {
+            if uri.query() == Some("page=1") {
+                Json(json!({"page":1,"totalPages":2,"results":[{"id":42}]}))
+            } else {
+                std::future::pending().await
+            }
+        }),
+    );
+    let (url, task) = crate::router_tests::test_server(app).await;
+    let settings = crate::models::RadarrSettings {
+        url,
+        api_key: "fixture".into(),
+    };
+    let config = crate::router_tests::test_state(&std::env::temp_dir());
+    let client = ArrClient::new(&settings, config.network_policy)
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let (items, pages, complete) = reads::pages(&client, false, deadline).await;
+    task.abort();
+    assert!(!complete);
+    assert_eq!(pages, 1);
+    assert_eq!(items, vec![json!({"id":42})]);
+}

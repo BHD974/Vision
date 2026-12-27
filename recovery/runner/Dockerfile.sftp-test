@@ -1,0 +1,7 @@
+ARG RUNNER_IMAGE=vision-recovery:ci
+FROM ${RUNNER_IMAGE}
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends python3-asyncssh \
+    && rm -rf /var/lib/apt/lists/*
+COPY recovery/runner/test_sftp_transport.py /app/
+USER 10001:10001

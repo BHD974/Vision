@@ -63,34 +63,6 @@ pub(super) async fn report(c: &Shared) -> Value {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn collector_status_is_persisted_and_sanitized() {
-        let name = format!("vision-collector-status-{}", std::process::id());
-        let dir = std::env::temp_dir().join(name);
-        let _ = tokio::fs::remove_dir_all(&dir).await;
-        let state = crate::router_tests::test_state(&dir);
-        assert_eq!(report(&state).await["status"], "not_started");
-        record(&state, "running").await;
-        assert_eq!(report(&state).await["status"], "running_or_interrupted");
-        record(&state, "partial_failure").await;
-        finish(&state, "completed").await;
-        let reopened = crate::router_tests::test_state(&dir);
-        assert_eq!(report(&reopened).await["status"], "partial_failure");
-        record(&reopened, "running").await;
-        finish(&reopened, "completed").await;
-        let result = report(&reopened).await;
-        assert_eq!(result["status"], "completed");
-        assert!(result["lastUpdateUnix"].as_u64().unwrap() > 0);
-        record(&reopened, "private-value").await;
-        assert_eq!(report(&reopened).await["status"], "unknown");
-        tokio::fs::remove_dir_all(dir).await.unwrap();
-    }
-}
-
 #[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SourceStatus {
@@ -155,4 +127,32 @@ pub(super) async fn source_report(
         result.insert(source.to_owned(), json!(entry));
     }
     Value::Object(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn collector_status_is_persisted_and_sanitized() {
+        let name = format!("vision-collector-status-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        let state = crate::router_tests::test_state(&dir);
+        assert_eq!(report(&state).await["status"], "not_started");
+        record(&state, "running").await;
+        assert_eq!(report(&state).await["status"], "running_or_interrupted");
+        record(&state, "partial_failure").await;
+        finish(&state, "completed").await;
+        let reopened = crate::router_tests::test_state(&dir);
+        assert_eq!(report(&reopened).await["status"], "partial_failure");
+        record(&reopened, "running").await;
+        finish(&reopened, "completed").await;
+        let result = report(&reopened).await;
+        assert_eq!(result["status"], "completed");
+        assert!(result["lastUpdateUnix"].as_u64().unwrap() > 0);
+        record(&reopened, "private-value").await;
+        assert_eq!(report(&reopened).await["status"], "unknown");
+        tokio::fs::remove_dir_all(dir).await.unwrap();
+    }
 }

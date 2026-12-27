@@ -166,10 +166,9 @@ fn history_key(source: &str, item: &Value) -> Option<String> {
                 .filter(|v| !v.is_empty() && v.len() <= 256)
         })
         .collect();
-    Some(format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(&values?).ok()?)
-    ))
+    Some(crate::security::crypto::lower_hex(&Sha256::digest(
+        serde_json::to_vec(&values?).ok()?,
+    )))
 }
 
 fn persist_history(

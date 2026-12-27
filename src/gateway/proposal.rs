@@ -35,6 +35,7 @@ pub(crate) enum ProposalStatus {
     Refused,
     Expired,
     Cancelled,
+    Attested,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -46,6 +47,12 @@ pub(crate) struct ProposalInput {
     pub(crate) consequences: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) target: Option<ProposalTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) seasons: Option<Vec<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) constraints: Option<super::release_review::Constraints>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) release: Option<super::release_review::Selection>,
 }
 
 /// Only a typed external catalogue identity can be proposed, never an action URL.
@@ -58,20 +65,60 @@ pub(crate) struct ProposalTarget {
 }
 
 impl ProposalTarget {
+    pub(crate) fn portainer_id(&self) -> Option<&str> {
+        let id = self.media_type.strip_prefix("container:")?;
+        (self.source == "portainer"
+            && self.external_id > 0
+            && id.len() == 64
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        .then_some(id)
+    }
+
     fn valid_for(&self, kind: ProposalKind) -> bool {
+        if kind == ProposalKind::PortainerRestart {
+            return self.portainer_id().is_some();
+        }
         matches!(
             (kind, self.media_type.as_str(), self.source.as_str()),
             (ProposalKind::FilmAdd, "movie", "tmdb")
                 | (ProposalKind::SeerrRequest, "movie" | "series", "tmdb")
                 | (ProposalKind::SeriesAdd, "series", "tvdb")
                 | (ProposalKind::LidarrArtist, "artist", "lidarr")
-                | (ProposalKind::PortainerRestart, "container", "portainer")
         ) && self.external_id > 0
     }
 }
 
 impl ProposalInput {
+    fn seasons_valid(&self) -> bool {
+        let series = self.kind == ProposalKind::SeerrRequest
+            && self
+                .target
+                .as_ref()
+                .is_some_and(|t| t.media_type == "series");
+        match &self.seasons {
+            Some(numbers) => {
+                series
+                    && (1..=100).contains(&numbers.len())
+                    && numbers.iter().all(|n| (1..=9999).contains(n))
+                    && numbers.windows(2).all(|pair| pair[0] < pair[1])
+            }
+            None => !series,
+        }
+    }
+
     pub(crate) fn normalize(mut self) -> Option<Self> {
+        if !self.seasons_valid() {
+            return None;
+        }
+        let review = self.kind == ProposalKind::QualityReview && self.target.is_none();
+        if self.constraints.is_some() && self.release.is_none() {
+            return None;
+        }
+        if self.release.is_some() && !review {
+            return None;
+        }
         for (field, limit) in [
             (&mut self.title, 180),
             (&mut self.justification, 1000),
@@ -114,6 +161,52 @@ pub(crate) struct Proposal {
     pub(crate) execution_attempted_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) execution_request_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) release_attempt: Option<super::approvals::release::Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) portainer_record: Option<PortainerRecord>,
+}
+
+/// Server-owned configuration binding and durable restart evidence.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct PortainerRecord {
+    pub(crate) binding: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) receipt: Option<PortainerReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) baseline_started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) resolution: Option<PortainerResolution>,
+}
+
+/// Observed command response, never an assertion of causation.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct PortainerReceipt {
+    pub(crate) command: PortainerCommand,
+    pub(crate) running: Option<bool>,
+    pub(crate) health: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) started_at: Option<String>,
+}
+
+/// Explicit administrative closure based on fresh provider evidence.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct PortainerResolution {
+    pub(crate) reviewed_at: u64,
+    pub(crate) started_at: String,
+    pub(crate) health: String,
+}
+
+/// Whether the restart request was attempted and positively accepted.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PortainerCommand {
+    NotSent,
+    OutcomeUnknown,
+    Accepted,
 }
 
 impl Proposal {
@@ -127,7 +220,8 @@ impl Proposal {
 
     /// An approved decision is usable only within the original review window.
     pub(crate) fn execution_target(&self, now: u64) -> Option<&ProposalTarget> {
-        if self.input.kind != ProposalKind::SeerrRequest
+        if !self.input.seasons_valid()
+            || self.input.kind != ProposalKind::SeerrRequest
             || self.execution_request_id.is_some()
             || self.execution_attempted_at.is_some()
             || self.status != ProposalStatus::Approved
@@ -162,12 +256,14 @@ impl Proposal {
     }
 }
 
-/// Exercises the production decision logic on disposable in-memory proposals.
-pub(crate) fn diagnostic_decisions() -> [bool; 4] {
-    let make = || Proposal {
+fn fixture() -> Proposal {
+    Proposal {
         id: "diagnostic".into(),
         origin: "diagnostic".into(),
         input: ProposalInput {
+            seasons: None,
+            constraints: None,
+            release: None,
             kind: ProposalKind::QualityReview,
             title: "Diagnostic".into(),
             justification: "Test".into(),
@@ -180,15 +276,21 @@ pub(crate) fn diagnostic_decisions() -> [bool; 4] {
         decided_at: None,
         execution_attempted_at: None,
         execution_request_id: None,
-    };
-    let mut approved = make();
+        release_attempt: None,
+        portainer_record: None,
+    }
+}
+
+/// Exercises the production decision logic on disposable in-memory proposals.
+pub(crate) fn diagnostic_decisions() -> [bool; 4] {
+    let mut approved = fixture();
     let approval = approved.decide(ProposalStatus::Approved, 15)
         && approved.status == ProposalStatus::Approved;
     let terminal = !approved.decide(ProposalStatus::Refused, 16);
-    let mut refused = make();
+    let mut refused = fixture();
     let refusal =
         refused.decide(ProposalStatus::Refused, 15) && refused.status == ProposalStatus::Refused;
-    let mut expired = make();
+    let mut expired = fixture();
     let expiry =
         !expired.decide(ProposalStatus::Approved, 20) && expired.status == ProposalStatus::Expired;
     [approval, refusal, terminal, expiry]
@@ -199,201 +301,5 @@ pub(crate) fn diagnostic_decisions() -> [bool; 4] {
 mod action_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn proposal() -> Proposal {
-        Proposal {
-            id: "id".into(),
-            origin: "key".into(),
-            input: ProposalInput {
-                kind: ProposalKind::FilmAdd,
-                title: "Film".into(),
-                justification: "Suggestion".into(),
-                consequences: "Aucune exécution".into(),
-                target: None,
-            },
-            created_at: 10,
-            expires_at: 20,
-            status: ProposalStatus::Pending,
-            decided_at: None,
-            execution_attempted_at: None,
-            execution_request_id: None,
-        }
-    }
-
-    #[test]
-    fn execution_requires_fresh_approved_typed_identity() {
-        let mut item = proposal();
-        item.input.target = Some(ProposalTarget {
-            media_type: "movie".into(),
-            external_id: 42,
-            source: "tmdb".into(),
-        });
-        assert!(item.execution_target(15).is_none());
-        assert!(item.decide(ProposalStatus::Approved, 15));
-        assert!(item.execution_target(14).is_none());
-        assert!(item.execution_target(15).is_none());
-        item.input.kind = ProposalKind::SeerrRequest;
-        assert_eq!(item.execution_target(15).unwrap().external_id, 42);
-        assert!(item.execution_target(20).is_none());
-        item.input.target = None;
-        assert!(item.execution_target(16).is_none());
-    }
-
-    #[test]
-    fn only_approved_seerr_requests_can_be_dispatched() {
-        let mut item = proposal();
-        item.input.target = Some(ProposalTarget {
-            media_type: "movie".into(),
-            external_id: 42,
-            source: "tmdb".into(),
-        });
-        assert!(item.decide(ProposalStatus::Approved, 15));
-        assert!(item.execution_target(16).is_none());
-        item.input.kind = ProposalKind::SeerrRequest;
-        assert_eq!(item.execution_target(16).unwrap().external_id, 42);
-        item.input.kind = ProposalKind::QualityReview;
-        assert!(item.execution_target(16).is_none());
-    }
-
-    #[test]
-    fn attempted_proposal_cannot_authorize_another_execution_after_reload() {
-        let mut item = proposal();
-        item.input.target = Some(ProposalTarget {
-            media_type: "movie".into(),
-            external_id: 42,
-            source: "tmdb".into(),
-        });
-        assert!(item.decide(ProposalStatus::Approved, 15));
-        item.input.kind = ProposalKind::SeerrRequest;
-        assert!(item.execution_target(16).is_some());
-        item.execution_attempted_at = Some(16);
-        let restored: Proposal =
-            serde_json::from_str(&serde_json::to_string(&item).unwrap()).unwrap();
-        assert!(restored.execution_target(17).is_none());
-    }
-
-    #[test]
-    fn seerr_dispatch_requires_a_fresh_human_decision_and_canonical_target() {
-        let mut item = proposal();
-        item.input.kind = ProposalKind::SeerrRequest;
-        item.input.target = Some(ProposalTarget {
-            media_type: "series".into(),
-            external_id: 902,
-            source: "tmdb".into(),
-        });
-        assert!(item.execution_target(11).is_none());
-        assert!(item.decide(ProposalStatus::Approved, 12));
-        assert!(item.execution_target(11).is_none());
-        assert_eq!(item.execution_target(12).unwrap().external_id, 902);
-        assert!(item.execution_target(20).is_none());
-        item.input.target.as_mut().unwrap().source = "tvdb".into();
-        assert!(item.execution_target(13).is_none());
-    }
-
-    #[test]
-    fn refused_cancelled_and_attempted_seerr_requests_remain_inert() {
-        for status in [ProposalStatus::Refused, ProposalStatus::Cancelled] {
-            let mut item = proposal();
-            item.input.kind = ProposalKind::SeerrRequest;
-            item.input.target = Some(ProposalTarget {
-                media_type: "movie".into(),
-                external_id: 42,
-                source: "tmdb".into(),
-            });
-            assert!(item.decide(status, 15));
-            assert!(item.execution_target(16).is_none());
-        }
-        let mut item = proposal();
-        item.input.kind = ProposalKind::SeerrRequest;
-        item.input.target = Some(ProposalTarget {
-            media_type: "movie".into(),
-            external_id: 42,
-            source: "tmdb".into(),
-        });
-        assert!(item.decide(ProposalStatus::Approved, 15));
-        item.execution_attempted_at = Some(16);
-        assert!(item.execution_target(16).is_none());
-        item.execution_request_id = Some(7);
-        assert!(item.execution_target(16).is_none());
-    }
-
-    #[test]
-    fn completed_dispatch_remains_non_replayable_after_reload() {
-        let mut item = proposal();
-        item.input.kind = ProposalKind::SeerrRequest;
-        item.input.target = Some(ProposalTarget {
-            media_type: "movie".into(),
-            external_id: 42,
-            source: "tmdb".into(),
-        });
-        assert!(item.decide(ProposalStatus::Approved, 15));
-        assert!(item.execution_target(16).is_some());
-        item.execution_request_id = Some(918);
-        let persisted = serde_json::to_string(&item).unwrap();
-        let reloaded: Proposal = serde_json::from_str(&persisted).unwrap();
-        assert!(reloaded.execution_target(16).is_none());
-        assert_eq!(reloaded.execution_request_id, Some(918));
-        assert!(reloaded.execution_attempted_at.is_none());
-    }
-
-    #[test]
-    fn decisions_are_terminal_and_expiry_wins() {
-        let mut item = proposal();
-        assert!(item.decide(ProposalStatus::Approved, 19));
-        assert!(!item.decide(ProposalStatus::Refused, 19));
-        assert_eq!(item.decided_at, Some(19));
-        let mut item = proposal();
-        assert!(!item.decide(ProposalStatus::Approved, 20));
-        assert_eq!(item.status, ProposalStatus::Expired);
-        assert_eq!(item.decided_at, Some(20));
-    }
-
-    #[test]
-    fn decision_rejects_clock_rollback_before_proposal_creation() {
-        let mut item = proposal();
-        assert!(!item.decide(ProposalStatus::Approved, 9));
-        assert_eq!(item.status, ProposalStatus::Pending);
-        assert!(item.decided_at.is_none());
-        assert!(item.decide(ProposalStatus::Approved, 10));
-        assert_eq!(item.decided_at, Some(10));
-    }
-
-    #[test]
-    fn typed_targets_reject_unknown_sources_and_conflicting_kinds() {
-        let mut input = proposal().input;
-        input.target = Some(ProposalTarget {
-            media_type: "movie".into(),
-            external_id: 123,
-            source: "tmdb".into(),
-        });
-        assert!(input.clone().normalize().is_some());
-        input.target.as_mut().unwrap().external_id = 0;
-        assert!(input.clone().normalize().is_none());
-        input.target.as_mut().unwrap().external_id = 123;
-        input.target.as_mut().unwrap().source = "untrusted".into();
-        assert!(input.clone().normalize().is_none());
-        input.target.as_mut().unwrap().source = "tmdb".into();
-        input.target.as_mut().unwrap().media_type = "series".into();
-        assert!(input.clone().normalize().is_none());
-        input.kind = ProposalKind::SeerrRequest;
-        assert!(input.clone().normalize().is_some());
-        input.kind = ProposalKind::QualityReview;
-        assert!(input.normalize().is_none());
-    }
-
-    #[test]
-    fn series_add_is_typed_and_inert() {
-        let mut item = proposal();
-        item.input.kind = ProposalKind::SeriesAdd;
-        item.input.target = Some(ProposalTarget {
-            media_type: "series".into(),
-            external_id: 42,
-            source: "tvdb".into(),
-        });
-        assert!(item.input.clone().normalize().is_some());
-        assert!(item.decide(ProposalStatus::Approved, 15));
-        assert!(item.execution_target(16).is_none());
-    }
-}
+#[path = "proposal_tests.rs"]
+mod tests;

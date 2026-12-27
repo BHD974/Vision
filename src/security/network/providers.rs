@@ -40,6 +40,32 @@ pub(crate) async fn safe_catalog_client(host: &str) -> Result<reqwest::Client, A
         })
 }
 
+/// Fixed NVIDIA inference origin. Does not extend the catalog or private-service allowlists.
+pub(crate) async fn safe_nvidia_client() -> Result<reqwest::Client, ApiError> {
+    const HOST: &str = "integrate.api.nvidia.com";
+    let unavailable = || error(StatusCode::BAD_GATEWAY, "NVIDIA : connexion indisponible");
+    let addresses: Vec<SocketAddr> =
+        tokio::time::timeout(Duration::from_secs(4), tokio::net::lookup_host((HOST, 443)))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?
+            .collect();
+    if addresses.is_empty()
+        || addresses
+            .iter()
+            .any(|address| !super::public_metadata_ip(address.ip()))
+    {
+        return Err(unavailable());
+    }
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(12))
+        .resolve_to_addrs(HOST, &addresses)
+        .build()
+        .map_err(|_| unavailable())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
